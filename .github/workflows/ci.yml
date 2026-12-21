@@ -39,6 +39,12 @@ jobs:
         with:
           android: "true"
 
+      # The app's own Tailscale node is Go (libtailscale), built by build-android.sh.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: native/tailscale/go.mod
+          cache-dependency-path: native/tailscale/go.sum
+
       - name: Rust engine and Kotlin bindings
         run: scripts/build-android.sh
 

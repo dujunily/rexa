@@ -693,6 +693,7 @@ name = "rexc-client"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "libc",
  "rexc-proto",
  "rustls",
  "serde",
@@ -726,6 +727,7 @@ dependencies = [
 name = "rexc-ffi"
 version = "0.1.0"
 dependencies = [
+ "rexc-client",
  "rexc-core",
  "tracing",
  "tracing-android",

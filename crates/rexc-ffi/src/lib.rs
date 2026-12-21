@@ -1107,6 +1107,36 @@ impl Rexc {
         self.engine.network_changed();
     }
 
+    // ---- the app's own tailnet node (Android only) ----
+
+    /// Whether this build carries the embedded Tailscale node (libtailscale in userspace).
+    pub fn tailnet_available(&self) -> bool {
+        rexc_client::tailnet::available()
+    }
+
+    /// Starts (or restarts) the node with its state in `dir`, under `hostname`. An empty
+    /// `control_url` is Tailscale's own control server; anything else joins a self-hosted
+    /// one (Headscale). Returns once the node is starting: its status says when it is up.
+    pub fn tailnet_start(&self, dir: String, hostname: String, control_url: String) -> Result<()> {
+        rexc_client::tailnet::start(&dir, &hostname, &control_url).map_err(RexcError::Client)
+    }
+
+    /// Stops the node. The login stays in its state directory.
+    pub fn tailnet_stop(&self) {
+        rexc_client::tailnet::stop();
+    }
+
+    /// Logs the node out of the tailnet; the next start needs a new login.
+    pub fn tailnet_logout(&self) -> Result<()> {
+        rexc_client::tailnet::logout().map_err(RexcError::Client)
+    }
+
+    /// The node's status as libtailscale reports it (its own JSON: BackendState, AuthURL,
+    /// Self.DNSName and TailscaleIPs among it), empty when no node runs.
+    pub fn tailnet_status(&self) -> String {
+        rexc_client::tailnet::status_json()
+    }
+
     /// The last `lines` non-blank lines of a pane's screen, as plain text.
     pub fn block_preview(&self, host_id: String, session_id: String, block_id: String, lines: u32) -> Result<String> {
         Ok(self.engine.block_preview(&host_id, &session_id, &block_id, lines as usize)?)

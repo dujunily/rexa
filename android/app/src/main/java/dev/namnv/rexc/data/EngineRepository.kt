@@ -308,6 +308,19 @@ class EngineRepository @Inject constructor(
 
   fun connectAll() = engine.connectAll()
 
+  // ---- the app's own tailnet node (see Tailnet.kt) ----
+  fun tailnetAvailable(): Boolean = engine.tailnetAvailable()
+
+  fun tailnetStart(dir: String, hostname: String, controlUrl: String) = engine.tailnetStart(dir, hostname, controlUrl)
+
+  fun tailnetStop() {
+    engine.tailnetStop()
+  }
+
+  fun tailnetLogout() = engine.tailnetLogout()
+
+  fun tailnetStatus(): String = engine.tailnetStatus()
+
   fun setBackground(background: Boolean) {
     inForeground = !background
     engine.setBackground(background)

@@ -1,0 +1,5 @@
+The embedded Tailscale node (native/tailscale/) builds Tailscale's libtailscale
+(https://github.com/tailscale/libtailscale, BSD 3-Clause) into the app, in userspace,
+with no VPN service. Its Android glue (android.go, build.sh) is adapted from Velo
+(https://github.com/yhzion/velo-android, MIT License), which solved the same problem
+first: the interface getter Android needs, the bounded dial, and the build tags.

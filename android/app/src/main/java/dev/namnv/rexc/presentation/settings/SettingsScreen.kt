@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Terminal
@@ -56,6 +57,7 @@ import dev.namnv.rexc.data.FONT_SYSTEM
 import dev.namnv.rexc.data.MAX_FONT_SIZE
 import dev.namnv.rexc.data.MIN_FONT_SIZE
 import dev.namnv.rexc.data.OpenMode
+import dev.namnv.rexc.data.TailnetState
 import dev.namnv.rexc.data.ThemeMode
 import dev.namnv.rexc.presentation.common.TerminalColorsRow
 
@@ -111,6 +113,7 @@ fun SettingsScreen(
       }
       AppearanceSection(state, onEvent)
       TerminalSection(state, onEvent)
+      TailnetSection(state, onEvent)
       FeedbackSection(state, onEvent)
       PrivacySection(state.settings.appLock, lockAvailable, onEvent)
       AboutSection(state.version, onOpenLicenses)
@@ -219,6 +222,64 @@ private fun TerminalSection(state: SettingsUiState, onEvent: (SettingsUiEvent) -
       checked = s.confirmClosePane,
       onChange = { onEvent(SettingsUiEvent.ConfirmClosePaneChanged(it)) },
     )
+  }
+}
+
+/**
+ * The app's own Tailscale node: no Tailscale app and no VPN on the phone. While it runs,
+ * tailnet hosts ({@code *.ts.net}, 100.64/10) go through it; a sign-in opens in the browser.
+ */
+@Composable
+private fun TailnetSection(state: SettingsUiState, onEvent: (SettingsUiEvent) -> Unit) {
+  val uri = LocalUriHandler.current
+  Section("Tailscale", Icons.Default.Language) {
+    SwitchRow(
+      title = "Built-in Tailscale",
+      detail = if (state.tailnetAvailable) {
+        "Reach your Mac from mobile data without the Tailscale app and without a VPN."
+      } else {
+        "Not in this build."
+      },
+      checked = state.tailnetEnabled,
+      enabled = state.tailnetAvailable,
+      onChange = { onEvent(SettingsUiEvent.TailnetEnabledChanged(it)) },
+    )
+    if (!state.tailnetEnabled) return@Section
+    Divider()
+    when (val t = state.tailnet) {
+      TailnetState.Off -> TailnetStatus("Not running", null)
+      TailnetState.Starting -> TailnetStatus("Contacting Tailscale…", null)
+      is TailnetState.NeedsLogin -> TailnetAction(
+        "Log in to Tailscale",
+        "Opens the browser to sign this phone into your tailnet",
+      ) { uri.openUri(t.url) }
+      is TailnetState.Running -> TailnetStatus("Connected as ${t.name}", t.ips.firstOrNull())
+      is TailnetState.Error -> TailnetStatus(t.message, null, danger = true)
+    }
+    if (state.tailnet !is TailnetState.Off) {
+      Divider()
+      TailnetAction("Log out", "Forget this phone's sign-in; the next start needs a new one") {
+        onEvent(SettingsUiEvent.TailnetLogout)
+      }
+    }
+  }
+}
+
+/** A line of the tailnet card: the node's state, and its address when it has one. */
+@Composable
+private fun TailnetStatus(title: String, detail: String?, danger: Boolean = false) {
+  Column(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.m)) {
+    Text(title, color = if (danger) Colors.danger else Colors.ink, fontSize = 16.sp)
+    if (detail != null) Text(detail, color = Colors.muted, fontSize = 12.sp, fontFamily = MonoFamily)
+  }
+}
+
+/** A tap on the tailnet card: the sign-in link, or logging out. */
+@Composable
+private fun TailnetAction(title: String, detail: String?, onClick: () -> Unit) {
+  Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = Space.l, vertical = Space.m)) {
+    Text(title, color = Colors.accent, fontSize = 16.sp)
+    if (detail != null) Text(detail, color = Colors.muted, fontSize = 12.sp)
   }
 }
 

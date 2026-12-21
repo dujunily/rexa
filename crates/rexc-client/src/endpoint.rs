@@ -108,8 +108,23 @@ impl Endpoint {
             let io: Box<dyn Io> = match self {
                 Self::Unix(p) => Box::new(tokio::net::UnixStream::connect(p).await?),
                 Self::Tcp { host, port, tls } => {
-                    let tcp = connect_any(&crate::dns::resolve(host, *port).await?).await?;
-                    tcp.set_nodelay(true)?;
+                    // A tailnet host goes through the app's own node while it runs; the system
+                    // path (the Tailscale app, or a public name) stands in when it does not.
+                    let via_node = if is_tailnet(host) { crate::tailnet::dial(host, *port).await } else { None };
+                    let tcp = match via_node {
+                        // The node hands back one end of a socketpair bridged to its netstack: a
+                        // stream, but not a TCP socket — setting TCP options on it fails with
+                        // ENOTSUP ("Operation not supported"), so none are set.
+                        Some(Ok(s)) => tokio::net::TcpStream::from_std(s)?,
+                        fallback => {
+                            if let Some(Err(e)) = &fallback {
+                                tracing::debug!("tailnet dial {host}:{port}: {e}");
+                            }
+                            let tcp = connect_any(&crate::dns::resolve(host, *port).await?).await?;
+                            tcp.set_nodelay(true)?;
+                            tcp
+                        }
+                    };
                     if *tls {
                         let connector = tls_connector();
                         let name = rustls::pki_types::ServerName::try_from(host.clone()).map_err(|e| ClientError::Tls(e.to_string()))?;

@@ -22,6 +22,10 @@ flags=()
 for abi in $ABIS; do flags+=(-t "$abi"); done
 release=()
 [ "$PROFILE" = release ] && release=(--release)
+# The app's own Tailscale node (libtailscale, userspace), one .so per ABI beside the engine's.
+for abi in $ABIS; do
+  native/tailscale/build.sh "$abi" "$PWD/$APP/jniLibs/$abi"
+done
 cargo ndk "${flags[@]}" --platform 28 -o "$APP/jniLibs" build -p rexc-ffi "${release[@]}"
 # Bindings come from the host build's metadata (identical across targets).
 cargo build -p rexc-ffi --features bindgen --bin uniffi-bindgen

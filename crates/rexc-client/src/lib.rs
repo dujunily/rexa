@@ -6,6 +6,7 @@ pub mod control;
 pub mod data;
 pub mod dns;
 pub mod endpoint;
+pub mod tailnet;
 
 pub use control::{Control, ControlEvent};
 pub use data::{DataEvent, DataStream};

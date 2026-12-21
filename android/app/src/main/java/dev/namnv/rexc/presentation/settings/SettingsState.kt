@@ -3,6 +3,7 @@ package dev.namnv.rexc.presentation.settings
 import androidx.compose.runtime.Immutable
 import dev.namnv.rexc.data.OpenMode
 import dev.namnv.rexc.data.Settings
+import dev.namnv.rexc.data.TailnetState
 import dev.namnv.rexc.data.ThemeMode
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -17,6 +18,12 @@ data class SettingsUiState(
   val dynamicColorSupported: Boolean = true,
   /** The built-in terminal themes, for the "Terminal colors" picker. */
   val terminalThemes: ImmutableList<TerminalTheme> = persistentListOf(),
+  /** What the app's own Tailscale node is doing. */
+  val tailnet: TailnetState = TailnetState.Off,
+  /** The Tailscale switch: the node is meant to run. */
+  val tailnetEnabled: Boolean = false,
+  /** Whether this build carries the node at all. */
+  val tailnetAvailable: Boolean = true,
 )
 
 sealed interface SettingsUiEvent {
@@ -35,6 +42,12 @@ sealed interface SettingsUiEvent {
 
   /** Sent only after the owner authenticated; the route asks first. */
   data class AppLockChanged(val on: Boolean) : SettingsUiEvent
+
+  /** The built-in Tailscale node's switch. */
+  data class TailnetEnabledChanged(val on: Boolean) : SettingsUiEvent
+
+  /** Forget the node's sign-in; the next start needs a new login. */
+  data object TailnetLogout : SettingsUiEvent
 }
 
 /** The settings after one edit. */
@@ -50,4 +63,6 @@ fun Settings.reduce(event: SettingsUiEvent): Settings = when (event) {
   is SettingsUiEvent.HapticsChanged -> copy(haptics = event.on)
   is SettingsUiEvent.AppLockChanged -> copy(appLock = event.on)
   is SettingsUiEvent.TerminalThemeChanged -> copy(terminalTheme = event.name)
+  // The Tailscale switches are not preferences of this store: Tailnet owns them.
+  is SettingsUiEvent.TailnetEnabledChanged, SettingsUiEvent.TailnetLogout -> this
 }
