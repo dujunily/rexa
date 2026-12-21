@@ -29,7 +29,9 @@ fun StateDot(state: ProgramState, size: androidx.compose.ui.unit.Dp = 8.dp) {
 
 @Composable
 fun stateColor(state: ProgramState): Color = when (state) {
-  ProgramState.BLOCKED -> Colors.amber
+  // A blocked program is the only one that needs the person, so it is the only red: amber read
+  // as a milder "working" and got missed among the rest.
+  ProgramState.BLOCKED -> Colors.danger
   ProgramState.ERROR -> Colors.danger
   ProgramState.WORKING -> Colors.accent
   ProgramState.DONE -> Colors.ok

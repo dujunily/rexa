@@ -60,10 +60,22 @@ class ImeBridge(context: Context, private val input: TerminalInput) : View(conte
 
   fun show() {
     requestFocus()
-    context.getSystemService(InputMethodManager::class.java).showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+    // Some keyboards (WeType's plugin service among them) attach and then hide themselves a
+    // beat later; a single request is swallowed by that dance. Ask again after it has settled —
+    // a show on an already visible keyboard is a no-op, so the repeats cost nothing.
+    val imm = context.getSystemService(InputMethodManager::class.java)
+    imm.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+    postDelayed({ imm.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT) }, RETRY_MS)
+    postDelayed({ imm.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT) }, RETRY_SLOW_MS)
   }
 
   fun hide() {
     context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(windowToken, 0)
+  }
+
+  private companion object {
+    /** When the retries ask again: once the keyboard's own attach/hide dance has settled. */
+    const val RETRY_MS = 350L
+    const val RETRY_SLOW_MS = 900L
   }
 }

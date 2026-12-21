@@ -22,11 +22,13 @@ class RexcApplication : Application() {
       object : DefaultLifecycleObserver {
         override fun onStart(owner: LifecycleOwner) {
           engine.setBackground(false)
-          engine.syncAlertService(force = true)
+          engine.updateBatteryHint()
           Notifications.clearAlerts(this@RexcApplication)
         }
 
         override fun onStop(owner: LifecycleOwner) {
+          // Away: the watched hosts stay connected for as long as the process lives; no ongoing
+          // "Watching for alerts" notice is shown for it.
           engine.setBackground(true)
         }
       },

@@ -18,7 +18,8 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use crate::endpoint::{Endpoint, Ws};
 use crate::{ClientError, Result};
 
-const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
+// One round trip on a relayed mobile link; five seconds did not leave room for a slow one.
+const HELLO_TIMEOUT: Duration = Duration::from_secs(12);
 const PING_EVERY: Duration = Duration::from_secs(20);
 const DEAD_AFTER: Duration = Duration::from_secs(50);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);

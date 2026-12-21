@@ -688,6 +688,12 @@ impl Terminal {
         }
     }
 
+    /// The colors the server last sent for this terminal — the desktop client's own theme when
+    /// one is attached, since it is the desktop that sets them on the blocks it owns.
+    pub fn server_theme(&self) -> &Theme {
+        &self.server_theme
+    }
+
     /// Apply our theme if set, else the server's.
     fn recolor(&mut self) {
         let t = self.theme.clone().unwrap_or_else(|| self.server_theme.clone());
@@ -1185,6 +1191,18 @@ mod tests {
         t.set_ansi_palette(None);
         t.apply_theme(None, None, None, &[]);
         assert_ne!(t.frame().lines[0].runs[0].fg, Rgb::new(0, 0xff, 0));
+    }
+
+    #[test]
+    fn the_server_theme_reads_back_for_the_app_to_wear() {
+        let mut t = Terminal::new(10, 2);
+        assert_eq!(t.server_theme().background, None);
+        t.apply_theme(Some("#112233"), Some("445566"), None, &["1=00ff00".into(), "4=0000ff".into()]);
+        let theme = t.server_theme();
+        assert_eq!(theme.foreground, Some(Rgb::new(0x11, 0x22, 0x33)));
+        assert_eq!(theme.background, Some(Rgb::new(0x44, 0x55, 0x66)));
+        assert_eq!(theme.palette_color(1), Some(Rgb::new(0, 0xff, 0)));
+        assert_eq!(theme.palette_color(4), Some(Rgb::new(0, 0, 0xff)));
     }
 
     #[test]

@@ -20,7 +20,11 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use crate::endpoint::{Endpoint, Ws};
 use crate::{ClientError, Result};
 
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(8);
+// The whole setup — TCP, TLS, the WebSocket upgrade, hello and welcome — over a phone link
+// relayed by DERP: four round trips at one to two seconds each. Eight seconds cut that close
+// enough that a single lost packet failed an open; a quiet dead link is still caught by the
+// ping/watchdog below.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
 const PING_EVERY: Duration = Duration::from_secs(20);
 const DEAD_AFTER: Duration = Duration::from_secs(50);
 const MAX_BACKOFF: Duration = Duration::from_secs(5);
@@ -134,15 +138,26 @@ async fn run(endpoint: Endpoint, first_ticket: String, mut ticket_rx: mpsc::Unbo
                 backoff = Duration::from_millis(250);
                 ws
             }
+            // A server may refuse a fresh hello while it still holds an earlier stream of this
+            // client for the block ("this client already streams that block"). That clears on
+            // its own; wait a beat instead of hammering the same answer.
             Err(ClientError::Handshake(HandshakeError::Rejected(r))) => {
                 tracing::info!("data handshake rejected: {r}");
                 live = None;
+                if pause(&mut backoff, &mut stop).await {
+                    return;
+                }
                 continue;
             }
             Err(e) => {
                 tracing::debug!("data connect failed: {e}");
                 if live.is_none() {
-                    continue; // asks for a ticket
+                    // Nothing was streaming yet: ask for another ticket and try again, but not
+                    // in a hot loop — a link still waking up needs a moment between attempts.
+                    if pause(&mut backoff, &mut stop).await {
+                        return;
+                    }
+                    continue;
                 }
                 tokio::select! {
                     _ = tokio::time::sleep(backoff) => {}
@@ -249,6 +264,17 @@ async fn pump(
             }
         }
     }
+}
+
+/// Waits out a failed attempt before the next one, doubling up to [`MAX_BACKOFF`]. True when
+/// the stream was stopped meanwhile.
+async fn pause(backoff: &mut Duration, stop: &mut watch::Receiver<bool>) -> bool {
+    tokio::select! {
+        _ = tokio::time::sleep(*backoff) => {}
+        _ = stop.changed() => return true,
+    }
+    *backoff = (*backoff * 2).min(MAX_BACKOFF);
+    false
 }
 
 async fn connect(endpoint: &Endpoint, hand: Hand) -> Result<(Ws, DataWelcome)> {

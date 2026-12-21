@@ -16,6 +16,7 @@ import dev.namnv.rexc.data.ImageEncoder
 import dev.namnv.rexc.data.OpenMode
 import dev.namnv.rexc.data.SettingsRepository
 import dev.namnv.rexc.data.TerminalController
+import dev.namnv.rexc.navigation.PaneChat
 import dev.namnv.rexc.navigation.Terminal
 import dev.namnv.rexc.presentation.share.PendingShare
 import java.io.IOException
@@ -64,6 +65,9 @@ private const val IMAGE_NAME = "image.jpg"
 
 /** The palette entry that opens the find bar; the id dock-palette registered. */
 private const val REQUEST_FIND = "find"
+
+/** The pane menu's chat entry; the shell opens the chat screen from the effect. */
+private const val REQUEST_CHAT = "chat"
 
 /**
  * One session on screen: which tab and pane are shown, the open terminal for
@@ -119,6 +123,7 @@ class TerminalViewModel @AssistedInject constructor(
         paneOrdinal = s?.paneOrdinal(r.block?.blockId) ?: 0,
         hostId = key.hostId,
         sessionId = key.sessionId,
+        cwd = r.block?.pwd.orEmpty(),
       )
     }
 
@@ -240,13 +245,8 @@ class TerminalViewModel @AssistedInject constructor(
         selection.value = Selection(blockId = next.blockId)
       }
       is TerminalUiEvent.TabEvent -> onTabEvent(event, state)
-      is TerminalUiEvent.SheetEvent -> onSheetEvent(event)
-      is TerminalUiEvent.Split -> state.currentBlockId?.let { block ->
-        call {
-          val blockId = split(key.hostId, key.sessionId, block, event.vertical, null)
-          selection.value = Selection(blockId = blockId)
-        }
-      }
+      is TerminalUiEvent.SheetEvent -> onSheetEvent(event, state)
+      is TerminalUiEvent.Split -> splitPane(event, state)
       TerminalUiEvent.ClosePane -> state.currentBlockId?.let { block ->
         call { closeBlock(key.hostId, key.sessionId, block) }
       }
@@ -256,8 +256,40 @@ class TerminalViewModel @AssistedInject constructor(
         call { clearTerminal(key.hostId, key.sessionId, block) }
       }
       is TerminalUiEvent.OpenUrl -> effects.trySend(TerminalEffect.OpenUrl(event.url))
+      TerminalUiEvent.OpenConversation -> openConversation(state)
       is TerminalUiEvent.SearchEvent -> onSearchEvent(event, state.terminal)
       is TerminalUiEvent.AttachImage -> attachImage(state.terminal, event.uri)
+    }
+  }
+
+  /** A split of the shown pane, which becomes the selection. */
+  private fun splitPane(event: TerminalUiEvent.Split, state: TerminalUiState) {
+    state.currentBlockId?.let { block ->
+      call {
+        val blockId = split(key.hostId, key.sessionId, block, event.vertical, null)
+        selection.value = Selection(blockId = blockId)
+      }
+    }
+  }
+
+  /** The pane on screen as its conversation: the same pane, read as its agent's timeline. */
+  private fun openConversation(state: TerminalUiState) {
+    val pane = state.panes.firstOrNull { it.blockId == state.currentBlockId }
+    if (pane != null && pane.agent) {
+      effects.trySend(
+        TerminalEffect.OpenPaneChat(
+          PaneChat(
+            hostId = key.hostId,
+            sessionId = key.sessionId,
+            blockId = pane.blockId,
+            blockLabel = pane.name,
+            sessionLabel = state.sessionLabel,
+            windowId = state.currentTabId.orEmpty(),
+          ),
+        ),
+      )
+    } else {
+      effects.trySend(TerminalEffect.Message("This pane is not running a Claude Code session"))
     }
   }
 
@@ -287,7 +319,7 @@ class TerminalViewModel @AssistedInject constructor(
     }
   }
 
-  private fun onSheetEvent(event: TerminalUiEvent.SheetEvent) {
+  private fun onSheetEvent(event: TerminalUiEvent.SheetEvent, state: TerminalUiState) {
     when (event) {
       is TerminalUiEvent.Open -> {
         val target = event.terminal
@@ -299,14 +331,12 @@ class TerminalViewModel @AssistedInject constructor(
       }
       is TerminalUiEvent.CloseBlock -> call { closeBlock(key.hostId, key.sessionId, event.blockId) }
       is TerminalUiEvent.FocusOnDesktop -> call { focusBlock(key.hostId, key.sessionId, event.blockId) }
-      is TerminalUiEvent.Request ->
-        if (event.id == REQUEST_FIND) {
-          search.update {
-            it ?: SearchUi()
-          }
-        } else {
-          effects.trySend(TerminalEffect.Request(event.id))
-        }
+      is TerminalUiEvent.Request -> when (event.id) {
+        REQUEST_FIND -> search.update { it ?: SearchUi() }
+        // The chat starts in the pane's directory, not the server's default.
+        REQUEST_CHAT -> effects.trySend(TerminalEffect.OpenChat(state.cwd))
+        else -> effects.trySend(TerminalEffect.Request(event.id))
+      }
     }
   }
 

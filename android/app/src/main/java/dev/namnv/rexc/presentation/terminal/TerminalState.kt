@@ -3,7 +3,9 @@ package dev.namnv.rexc.presentation.terminal
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 import dev.namnv.rexc.data.TerminalController
+import dev.namnv.rexc.navigation.PaneChat
 import dev.namnv.rexc.navigation.Terminal
+import dev.namnv.rexc.presentation.common.Agent
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
@@ -36,6 +38,8 @@ data class TerminalUiState(
   val paneOrdinal: Int = 0,
   val hostId: String = "",
   val sessionId: String = "",
+  /** Where the shown pane's shell is; empty until its first state names it. The chat starts here. */
+  val cwd: String = "",
   /** The find bar, while it is open. */
   val search: SearchUi? = null,
 )
@@ -67,7 +71,10 @@ data class PaneUi(
   val w: Float = 1f,
   val h: Float = 1f,
   val app: String? = null,
-)
+) {
+  /** A Claude Code pane: the one kind whose conversation the pane chat can follow. */
+  val agent: Boolean get() = Agent.of(app) == Agent.CLAUDE
+}
 
 enum class StreamUi { CONNECTING, LIVE, RECONNECTING, ENDED }
 
@@ -107,6 +114,9 @@ sealed interface TerminalUiEvent {
   data object Clear : TerminalUiEvent
   data class OpenUrl(val url: String) : TerminalUiEvent
 
+  /** Leave the grid for the shown pane's conversation, when the pane runs an agent. */
+  data object OpenConversation : TerminalUiEvent
+
   /** Send this image to the pane's server and type its path at the prompt. */
   data class AttachImage(val uri: Uri) : TerminalUiEvent
 
@@ -137,6 +147,12 @@ sealed interface TerminalEffect {
 
   /** Navigate to a pane of another session. */
   data class OpenTerminal(val terminal: Terminal) : TerminalEffect
+
+  /** Open this session's chat in [cwd], the shown pane's directory. */
+  data class OpenChat(val cwd: String) : TerminalEffect
+
+  /** Show the shown pane's conversation: the same pane, read as its agent's timeline. */
+  data class OpenPaneChat(val paneChat: PaneChat) : TerminalEffect
   data class Request(val id: String) : TerminalEffect
 }
 

@@ -60,7 +60,7 @@ import uniffi.rexc_ffi.ProgramState
  * A stale item fades what it says but keeps the reply box: the engine re-checks before typing.
  */
 @Composable
-internal fun InboxCard(item: InboxUi, onEvent: (HomeUiEvent) -> Unit) {
+internal fun InboxCard(item: InboxUi, opening: Boolean, onEvent: (HomeUiEvent) -> Unit) {
   Column(
     modifier = Modifier.fillMaxWidth()
       .sharedBoundsFor(Terminal(item.hostId, item.sessionId, item.blockId).sharedKey)
@@ -85,6 +85,11 @@ internal fun InboxCard(item: InboxUi, onEvent: (HomeUiEvent) -> Unit) {
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
+      }
+      // Opening an agent's conversation is a server round trip; say it is happening.
+      if (opening) {
+        Spacer(Modifier.width(Space.s))
+        CircularProgressIndicator(Modifier.size(OPENING_SIZE), strokeWidth = 2.dp, color = Colors.accent)
       }
     }
     if (item.state == ProgramState.BLOCKED) {
@@ -175,3 +180,4 @@ private const val PREVIEW_LINES = 3
 private val BADGE_SIZE = 28.dp
 private const val PREVIEW_INK = 0.85f
 private val REPLY_HEIGHT = 40.dp
+private val OPENING_SIZE = 16.dp

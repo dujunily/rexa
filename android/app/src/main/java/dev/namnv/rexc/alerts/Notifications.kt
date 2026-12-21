@@ -16,14 +16,12 @@ import dev.namnv.rexc.MainActivity
 import dev.namnv.rexc.R
 import uniffi.rexc_ffi.Alert
 import uniffi.rexc_ffi.AlertKind
-import uniffi.rexc_ffi.HostRecord
 
 /** System notifications for programs that need you, finished, or failed. */
 object Notifications {
   private const val NEEDS_YOU = "needs_you"
   private const val UPDATES = "updates"
   private const val FINISHED = "finished"
-  private const val WATCHING = "watching"
   private const val SENT_TIMEOUT_MS = 4_000L
 
   fun ensureChannels(context: Context) {
@@ -40,49 +38,16 @@ object Notifications {
     nm.createNotificationChannel(
       NotificationChannel(FINISHED, "Finished", NotificationManager.IMPORTANCE_LOW),
     )
-    nm.createNotificationChannel(
-      NotificationChannel(WATCHING, "Watching in the background", NotificationManager.IMPORTANCE_MIN).apply {
-        description = "Keeps your servers connected while the app is away so they can alert you"
-        setShowBadge(false)
-      },
-    )
-  }
-
-  /**
-   * The quiet, ongoing notice behind [AlertService]; its Stop action turns background alerts off.
-   * It names the watched servers, so with [appLock] on it stays off the lock screen.
-   */
-  fun watching(context: Context, hosts: List<HostRecord>, stop: PendingIntent, appLock: Boolean): Notification {
-    val open = PendingIntent.getActivity(
-      context,
-      0,
-      Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-      PendingIntent.FLAG_IMMUTABLE,
-    )
-    return Notification.Builder(context, WATCHING)
-      .setSmallIcon(R.drawable.ic_notification)
-      .setContentTitle("Watching for alerts")
-      .setContentText(hosts.joinToString { it.name })
-      .setOngoing(true)
-      .setContentIntent(open)
-      .addAction(
-        Notification.Action.Builder(
-          Icon.createWithResource(context, R.drawable.ic_notification),
-          "Stop",
-          stop,
-        ).build(),
-      )
-      .setCategory(Notification.CATEGORY_SERVICE)
-      .hiddenWhenLocked(appLock)
-      .build()
   }
 
   /**
    * With [appLock] on, the alert is hidden from the lock screen (it still sounds) and shows once the
    * phone is unlocked; its actions need an unlocked phone, so below Android 12, which can't require
-   * that, it gets none.
+   * that, it gets none. The Rex session's name takes the title: it is the name the user gave the
+   * conversation and never changes. The pane's program title is rewritten by the agent every turn
+   * ("查微信输入法的问题"), so it describes the work and moves into the text, below the session.
    */
-  fun show(context: Context, alert: Alert, appLock: Boolean) {
+  fun show(context: Context, alert: Alert, hosts: Int, appLock: Boolean) {
     if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
       PackageManager.PERMISSION_GRANTED
     ) {
@@ -93,9 +58,14 @@ object Notifications {
     val withActions = blocked && (!appLock || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
     val intent = Intent(context, MainActivity::class.java).apply {
       flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-      putExtra("host_id", alert.hostId)
-      putExtra("session_id", alert.sessionId)
-      putExtra("block_id", alert.blockId)
+      putExtra(MainActivity.EXTRA_HOST, alert.hostId)
+      putExtra(MainActivity.EXTRA_SESSION, alert.sessionId)
+      putExtra(MainActivity.EXTRA_BLOCK, alert.blockId)
+      putExtra(MainActivity.EXTRA_APP, alert.app)
+      putExtra(MainActivity.EXTRA_BLOCK_LABEL, alert.blockLabel)
+      putExtra(MainActivity.EXTRA_BLOCK_TITLE, alert.blockTitle)
+      putExtra(MainActivity.EXTRA_SESSION_LABEL, alert.sessionLabel)
+      putExtra(MainActivity.EXTRA_WINDOW_LABEL, alert.windowLabel)
     }
     val id = alert.blockId.hashCode()
     val pi = PendingIntent.getActivity(
@@ -104,27 +74,31 @@ object Notifications {
       intent,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
-    val where = listOf(alert.hostName, alert.sessionLabel, alert.windowLabel).filter {
-      it.isNotBlank()
-    }.joinToString(" › ")
+    // The pane's program title leads only when the session has no name to show instead.
+    val name = alert.blockTitle?.takeIf { it.isNotBlank() } ?: alert.blockLabel.takeIf { it.isNotBlank() }
+    val session = alert.sessionLabel.ifBlank { alert.windowLabel }.takeIf { it.isNotBlank() }
+    val head = session ?: name
+    // The server only earns a line when there is more than one; its tailnet domain never does.
+    val server = alert.hostName.substringBefore('.').takeIf { hosts > 1 && it.isNotBlank() }
+    val where = listOfNotNull(session, server).joinToString(" · ")
+    val place = listOfNotNull(name, where.takeIf { it.isNotBlank() }).joinToString(" · ")
+    val action = alert.title.takeIf { it.isNotBlank() }
+    // How the work is going (the agent's rolling subject) is context here, not the headline.
+    val text = listOfNotNull(name?.takeIf { it != head }, action, alert.body.takeIf { it.isNotBlank() })
+      .joinToString(" · ")
+      .ifBlank { place }
     val n = Notification.Builder(context, channelFor(alert.kind))
       .setSmallIcon(R.drawable.ic_notification)
-      .setContentTitle(alert.title)
-      .setContentText(alert.body.ifBlank { where })
-      .setSubText(where)
-      .setStyle(
-        Notification.BigTextStyle().bigText(
-          listOf(alert.body, where).filter {
-            it.isNotBlank()
-          }.joinToString("\n"),
-        ),
-      )
+      .setContentTitle(head ?: alert.title)
+      .setContentText(text)
+      .setSubText(place.takeIf { it.isNotBlank() })
+      .setStyle(Notification.BigTextStyle().bigText(expanded(alert, head, name, where)))
       .setContentIntent(pi)
       .setAutoCancel(true)
       .setCategory(if (blocked) Notification.CATEGORY_CALL else Notification.CATEGORY_STATUS)
       .setGroup(alert.hostId)
       .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
-      .apply { if (withActions) addActions(context, alert, id, appLock) }
+      .apply { if (withActions) addActions(context, alert, id, name, appLock) }
       .hiddenWhenLocked(appLock)
       .build()
     val nm = context.getSystemService(NotificationManager::class.java)
@@ -134,6 +108,15 @@ object Notifications {
       groupSummary(context, alert).hiddenWhenLocked(appLock).build(),
     )
   }
+
+  /** What the expanded notice says: the session, the pane and its work, then what happened and what it asks. */
+  private fun expanded(alert: Alert, head: String?, name: String?, where: String): String = listOfNotNull(
+    head,
+    name?.takeIf { it != head },
+    where.takeIf { it.isNotBlank() },
+    alert.title.takeIf { it.isNotBlank() && it != head && it != name },
+    alert.body.takeIf { it.isNotBlank() },
+  ).distinct().joinToString("\n")
 
   private fun channelFor(kind: AlertKind): String = when (kind) {
     is AlertKind.Blocked -> NEEDS_YOU
@@ -159,7 +142,13 @@ object Notifications {
       .setAutoCancel(true)
 
   /** Reply is the open question; the quick buttons answer a permission prompt in one tap. */
-  private fun Notification.Builder.addActions(context: Context, alert: Alert, id: Int, appLock: Boolean) {
+  private fun Notification.Builder.addActions(
+    context: Context,
+    alert: Alert,
+    id: Int,
+    pane: String?,
+    appLock: Boolean,
+  ) {
     val (rare, common) = quickActionsFor(alert.kind).partition { it.raw }
     val add = { action: Notification.Action.Builder ->
       if (appLock && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) action.setAuthenticationRequired(true)
@@ -167,7 +156,7 @@ object Notifications {
     }
     // Android shows three actions: Reply stays among them and the rarely needed Esc goes last.
     common.forEach { add(quickAction(context, alert, id, it)) }
-    add(replyAction(context, alert, id))
+    add(replyAction(context, alert, id, pane))
     rare.forEach { add(quickAction(context, alert, id, it)) }
   }
 
@@ -193,7 +182,7 @@ object Notifications {
     return Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_notification), action.label, pi)
   }
 
-  private fun replyAction(context: Context, alert: Alert, id: Int): Notification.Action.Builder {
+  private fun replyAction(context: Context, alert: Alert, id: Int, pane: String?): Notification.Action.Builder {
     val intent = Intent(context, ReplyReceiver::class.java).apply {
       putExtra(MainActivity.EXTRA_HOST, alert.hostId)
       putExtra(MainActivity.EXTRA_SESSION, alert.sessionId)
@@ -209,7 +198,9 @@ object Notifications {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
     )
     return Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_notification), "Reply", pi)
-      .addRemoteInput(RemoteInput.Builder(ReplyReceiver.KEY_REPLY).setLabel("Type into ${alert.title}").build())
+      .addRemoteInput(
+        RemoteInput.Builder(ReplyReceiver.KEY_REPLY).setLabel("Type into ${pane ?: alert.title}").build(),
+      )
       .setAllowGeneratedReplies(false)
   }
 
@@ -250,9 +241,9 @@ object Notifications {
     context.getSystemService(NotificationManager::class.java).notify(id, n)
   }
 
-  /** Dismisses the alerts (not the watch notice) when the app comes back on screen. */
+  /** Dismisses the alerts when the app comes back on screen. */
   fun clearAlerts(context: Context) {
     val nm = context.getSystemService(NotificationManager::class.java)
-    nm.activeNotifications.filter { it.notification.channelId != WATCHING }.forEach { nm.cancel(it.id) }
+    nm.activeNotifications.forEach { nm.cancel(it.id) }
   }
 }

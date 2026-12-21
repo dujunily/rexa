@@ -11,7 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 enum class OpenMode { FIT, MIRROR }
 
 /** TERMINAL dresses the whole app like the terminal: dark and flat, no dynamic color. */
-enum class ThemeMode { SYSTEM, DARK, LIGHT, TERMINAL }
+enum class ThemeMode { SYSTEM, DARK, LIGHT, TERMINAL, TERMINAL_COLORS }
 
 /** Everything the Settings screen edits. Font keys: "jetbrains", "fira", "system". */
 @Immutable

@@ -48,6 +48,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -408,6 +409,13 @@ private fun TopBar(
         Text(state.hostName, color = onBg.copy(alpha = MUTED_INK), fontSize = 12.sp, maxLines = 1)
       }
     }
+    // A Claude Code pane can be read as its conversation; this is the one-tap way back from the
+    // grid to the timeline (the conversation's own top bar has the mirror-image button).
+    if (state.panes.firstOrNull { it.blockId == state.currentBlockId }?.agent == true) {
+      IconButton(onClick = { onEvent(TerminalUiEvent.OpenConversation) }, modifier = Modifier.pressScale(ICON_PRESS)) {
+        Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "Conversation", tint = onBg)
+      }
+    }
     IconButton(onClick = { onSheet(TerminalSheet.PALETTE) }, modifier = Modifier.pressScale(ICON_PRESS)) {
       Text("⌘", color = onBg, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
     }
@@ -452,6 +460,7 @@ private fun PaneMenu(
     }
     // Only what the palette (⌘) does not cover better: the frequent few and the destructive ones.
     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+      MenuEntry("Chat") { pick { onEvent(TerminalUiEvent.Request(REQUEST_CHAT)) } }
       MenuEntry("Find") { pick { onEvent(TerminalUiEvent.OpenSearch) } }
       MenuEntry("Copy screen") { pick(onCopyScreen) }
       MenuEntry("Pane map") { pick { onSheet(TerminalSheet.MAP) } }
@@ -577,6 +586,9 @@ private fun StatusOverlay(state: TerminalUiState, onEvent: (TerminalUiEvent) -> 
 }
 
 private const val LIGHT_BACKGROUND_LUMINANCE = 0.5f
+
+/** The menu entry that opens this session's chat; the view model turns it into the shell's chat screen. */
+private const val REQUEST_CHAT = "chat"
 private const val CHROME_TINT = 0.08f
 private const val SELECTED_TINT = 0.2f
 private const val MUTED_INK = 0.6f

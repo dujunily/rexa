@@ -18,7 +18,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -26,7 +25,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -60,22 +58,10 @@ internal fun HostEditorSheet(editor: HostEditor, themes: ImmutableList<TerminalT
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
       )
-      Spacer(Modifier.height(Space.m))
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-          Text("Alerts in the background", color = Colors.ink, fontSize = 15.sp)
-          Text(
-            "Keep this server connected while the app is away, behind a quiet notification, " +
-              "so a program that needs you can reach you.",
-            color = Colors.muted,
-            fontSize = 12.sp,
-          )
-        }
-        Switch(checked = editor.backgroundAlerts, onCheckedChange = {
-          onEvent(HomeUiEvent.EditorChanged(editor.name, editor.address, it))
-        })
-      }
       Spacer(Modifier.height(Space.s))
+      // Alerts stay on for every server while the app is away (the connection is the alert
+      // path), so there is nothing to switch here any more; the stored flag rides along
+      // untouched for older records.
       TerminalColorsRow(
         themes = themes,
         selected = editor.theme,

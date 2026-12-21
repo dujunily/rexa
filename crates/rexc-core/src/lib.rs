@@ -6,9 +6,13 @@
 //! pulls the state it needs ([`Engine::host_state`], [`Engine::terminal_frame`]).
 
 mod cache;
+pub mod chat;
 pub mod host;
 pub mod model;
 mod notify;
+mod pane_chat;
+mod pane_prompt;
+mod pane_preview;
 pub mod store;
 pub mod terminal;
 mod upload;
@@ -27,8 +31,10 @@ pub use rexc_proto::model::{ProgramState, ProgramStatus};
 pub use rexc_term::{Cursor, CursorStyle, Frame, Highlight, KeyMods, Match, MouseButton, Prediction, Rgb, Row, Run, Scrollbar, Terminal, Theme, Underline, themes};
 
 use host::{HostCmd, HostHandle};
-pub use model::{BlockState, HostState, HostStatus, InboxItem, SessionState, WindowState};
+pub use chat::{ChatAsk, ChatImage, ChatItem, ChatPhase, ChatState};
+pub use model::{BlockState, HostState, HostStatus, InboxItem, PaneInfo, SessionState, WindowState};
 use notify::Notifier;
+pub use pane_prompt::{PanePrompt, PanePromptDetails, PanePromptKind, PanePromptOption};
 pub use store::{HostRecord, LastPosition};
 use terminal::{TermCmd, TerminalRegistry};
 pub use terminal::{SizeMode, StreamState, TerminalInfo, Viewport};
@@ -62,6 +68,13 @@ pub struct Alert {
     pub session_label: String,
     pub block_id: String,
     pub window_label: String,
+    /// The pane's name, the same one the pane list shows.
+    pub block_label: String,
+    /// The conversation title the pane's program reported, when it reported one.
+    pub block_title: Option<String>,
+    /// The program that raised the alert (`claude-code`), when it is known. A notification
+    /// tap uses it to open a conversation rather than a terminal.
+    pub app: Option<String>,
     pub kind: AlertKind,
     pub title: String,
     pub body: String,
@@ -84,6 +97,13 @@ pub enum Event {
     /// A program rang the bell (BEL) in a block this terminal shows. At most one per
     /// terminal every half second; extra bells are dropped.
     Bell { terminal_id: u64 },
+    /// A chat's timeline or state changed: replace or append `upsert` by id, drop `remove`,
+    /// and take `state` when it is here. Read `chat_history` for the whole timeline.
+    Chat { chat_id: String, upsert: Vec<ChatItem>, remove: Vec<String>, state: Option<ChatState> },
+    /// A pane's conversation changed: apply `upsert` and `remove` as for [`Event::Chat`].
+    /// `state` comes when the reader's own state changes: once when its stream starts, and
+    /// again when it ends.
+    PaneChat { pane_chat_id: String, upsert: Vec<ChatItem>, remove: Vec<String>, state: Option<ChatState> },
 }
 
 /// What a reply answers: a Blocked status's kind and message as the alert or inbox item had them.
@@ -103,6 +123,13 @@ pub enum EngineError {
     NoHost,
     #[error("no such terminal")]
     NoTerminal,
+    #[error("no such chat")]
+    NoChat,
+    #[error("no such pane chat")]
+    NoPaneChat,
+    /// The pane has no foreground program with a Claude Code session behind it.
+    #[error("this pane is not running a Claude Code session")]
+    NotAnAgent,
     #[error("host is not connected")]
     Offline,
     /// A reply's prompt is gone (answered, changed, or the program moved on); nothing was typed.
@@ -113,6 +140,9 @@ pub enum EngineError {
     /// Sending a file to the server failed; the message says why.
     #[error("{0}")]
     Upload(String),
+    /// Opening or driving a chat failed; the message says why.
+    #[error("{0}")]
+    Chat(String),
     #[error("{0}")]
     Client(#[from] rexc_client::ClientError),
     #[error("{0}")]
@@ -134,6 +164,8 @@ pub struct Engine {
     data_dir: PathBuf,
     store: Mutex<store::Store>,
     hosts: Mutex<HashMap<String, Arc<HostHandle>>>,
+    chats: Mutex<HashMap<String, Arc<chat::ChatSession>>>,
+    pane_chats: Mutex<HashMap<String, Arc<pane_chat::PaneChat>>>,
     terminals: Arc<TerminalRegistry>,
     notifier: Notifier,
     client_info: ClientInfo,
@@ -153,6 +185,8 @@ impl Engine {
             data_dir: config.data_dir,
             store: Mutex::new(store),
             hosts: Mutex::default(),
+            chats: Mutex::default(),
+            pane_chats: Mutex::default(),
             terminals: Arc::default(),
             notifier,
             client_info,
@@ -227,7 +261,25 @@ impl Engine {
         for t in self.terminals.all().into_iter().filter(|t| t.host.id == host_id) {
             self.close_terminal(t.id);
         }
-        self.store.lock().hosts.retain(|r| r.id != host_id);
+        let chats: Vec<String> = self.chats.lock().values().filter(|c| c.host.id == host_id).map(|c| c.id.clone()).collect();
+        for id in chats {
+            if let Some(chat) = self.chats.lock().remove(&id) {
+                chat.close();
+            }
+        }
+        // Their reader blocks live on a server this host no longer manages; the reader's own
+        // hour-long watchdog ends them.
+        let pane_chats: Vec<String> = self.pane_chats.lock().values().filter(|p| p.host.id == host_id).map(|p| p.id.clone()).collect();
+        for id in pane_chats {
+            if let Some(pane) = self.pane_chats.lock().remove(&id) {
+                pane.close();
+            }
+        }
+        {
+            let mut store = self.store.lock();
+            store.hosts.retain(|r| r.id != host_id);
+            store.chats.retain(|c| c.host_id != host_id);
+        }
         self.save();
         self.notifier.hosts();
         Ok(())
@@ -262,6 +314,12 @@ impl Engine {
     pub fn set_terminal_theme(&self, name: Option<&str>) {
         *self.terminal_theme.lock() = name.map(str::to_owned);
         self.retheme(None);
+    }
+
+    /// The theme the server last sent to a host's terminals — the desktop client's own colors,
+    /// for blocks it owns. Only known while a terminal of that host is open here to hear it.
+    pub fn server_theme(&self, host_id: &str) -> Option<Theme> {
+        self.terminals.server_theme(host_id)
     }
 
     fn theme_for(&self, host: &HostHandle) -> Option<Theme> {
@@ -303,14 +361,13 @@ impl Engine {
         }
     }
 
-    /// Going to the background: keep hosts that want alerts, drop the rest.
+    /// Going to the background: terminal streams close, every host's connection stays. Alerts
+    /// are what the app is left open for, and a host that disconnected on the way out would
+    /// have nothing to alert with — whether the person "quit" or just went home.
     pub fn set_background(&self, background: bool) {
         self.terminals.set_background(background);
-        for h in self.hosts.lock().values() {
-            let keep = h.record.lock().background_alerts;
-            if background && !keep {
-                h.send(HostCmd::Disconnect);
-            } else if !background {
+        if !background {
+            for h in self.hosts.lock().values() {
                 h.send(HostCmd::Connect);
             }
         }
@@ -328,6 +385,14 @@ impl Engine {
 
     pub fn inbox(&self) -> Vec<InboxItem> {
         model::inbox(&self.all_host_states())
+    }
+
+    /// Every pane the host has in a window, grouped session → window → pane. Read from the
+    /// live state tree; detached blocks are not panes.
+    pub fn list_panes(&self, host_id: &str) -> Result<Vec<PaneInfo>> {
+        let h = self.host(host_id)?;
+        let state = h.state.lock();
+        Ok(model::panes(&state))
     }
 
     pub fn last_position(&self, host_id: &str) -> LastPosition {
@@ -371,7 +436,7 @@ impl Engine {
             h.send(HostCmd::Connect);
         }
         let data = reply_data(text, enter);
-        let result = self.block_on(async {
+        self.block_on(async {
             // The host publishes its control only after a connect's full snapshot (sessions,
             // views, program status), so from here the model is fresh even after a cold connect.
             let control = wait_for_control(&h, QUICK_REPLY_TIMEOUT).await?;
@@ -382,11 +447,7 @@ impl Engine {
             }
             control.call_block(session_id, block_id, "write", json!({"data": data})).await?;
             Ok::<_, EngineError>(())
-        });
-        if !was_up && self.terminals.background() && !h.record.lock().background_alerts {
-            h.send(HostCmd::Disconnect);
-        }
-        result
+        })
     }
 
     /// The last `lines` non-blank lines of a pane's screen as plain text, for a glance without opening it.
@@ -507,6 +568,238 @@ impl Engine {
     pub fn clear_terminal(&self, host_id: &str, session_id: &str, block_id: &str) -> Result<()> {
         self.call(host_id, &rexc_proto::terminal_method("clear"), json!({"session_id": session_id, "block_id": block_id, "args": {}}))?;
         Ok(())
+    }
+
+    // ----- chats -----
+
+    /// Open a session's chat: a host process in a detached block, streamed as a timeline.
+    /// Returns the local chat id. Opening a chat that is already open returns its id; one
+    /// whose host exited is replaced; and a chat whose block survived an earlier run
+    /// reattaches to it and its conversation.
+    pub fn open_chat(&self, host_id: &str, session_id: &str, cwd: &str) -> Result<String> {
+        // Reuse only a chat that can still answer: one whose stream never attached (a rejected
+        // handshake, say) would show an empty page and swallow every message sent into it.
+        let open = self.chats.lock().values().find(|c| c.host.id == host_id && c.session_id == session_id).map(|c| (c.id.clone(), c.ended() || !c.attached()));
+        match open {
+            Some((id, false)) => return Ok(id),
+            // Its host is gone or its stream never came up, so this is a reopen: the dead one
+            // makes way for a fresh chat.
+            Some((id, true)) => {
+                if let Some(old) = self.chats.lock().remove(&id) {
+                    old.close();
+                }
+            }
+            None => {}
+        }
+        let host = self.host(host_id)?;
+        // From a screen that shows the session the host is up, but a chat can also be opened
+        // right after a reconnect; connect when needed and leave the connection up for it.
+        if host.control().is_none() {
+            host.send(HostCmd::Connect);
+        }
+        let reuse = self.store.lock().chats.iter().find(|c| c.host_id == host_id && c.session_id == session_id).map(|c| c.block_id.clone());
+        let (block_id, ticket) = self.block_on(chat::open(&host, session_id, cwd, reuse.as_deref()))?;
+        {
+            let mut store = self.store.lock();
+            store.chats.retain(|c| !(c.host_id == host_id && c.session_id == session_id));
+            store.chats.push(store::ChatRecord { host_id: host_id.to_string(), session_id: session_id.to_string(), block_id: block_id.clone() });
+        }
+        self.save();
+        let id = store::new_id("chat");
+        let session = chat::ChatSession::spawn(id.clone(), host, session_id, &block_id, cwd, ticket, self.notifier.clone(), self.runtime.handle());
+        self.chats.lock().insert(id.clone(), session);
+        Ok(id)
+    }
+
+    /// A chat's timeline as last synced with the host; empty until its first snapshot.
+    pub fn chat_history(&self, chat_id: &str) -> Result<Vec<ChatItem>> {
+        Ok(self.chat(chat_id)?.items())
+    }
+
+    /// Send a message; the host starts the agent on the first one.
+    pub fn chat_say(&self, chat_id: &str, text: &str) -> Result<()> {
+        let chat = self.chat(chat_id)?;
+        self.block_on(chat::say(&chat, text))
+    }
+
+    /// Answer a tool approval. The card clears here at once; the host confirms with its next
+    /// state patch, or warns that the approval was gone already.
+    pub fn chat_answer(&self, chat_id: &str, id: &str, allow: bool, reason: Option<&str>) -> Result<()> {
+        let chat = self.chat(chat_id)?;
+        self.block_on(chat::answer(&chat, id, allow, reason))?;
+        chat.resolve_ask(id);
+        Ok(())
+    }
+
+    /// Stop the current turn.
+    pub fn chat_interrupt(&self, chat_id: &str) -> Result<()> {
+        let chat = self.chat(chat_id)?;
+        self.block_on(chat::interrupt(&chat))
+    }
+
+    /// Close a chat: end its block on the server and forget it here. Closed here even when the
+    /// host can't be reached (the answer says so); the next open starts a fresh chat then.
+    pub fn close_chat(&self, chat_id: &str) -> Result<()> {
+        let chat = self.chats.lock().remove(chat_id).ok_or(EngineError::NoChat)?;
+        chat.close();
+        {
+            let mut store = self.store.lock();
+            store.chats.retain(|c| !(c.host_id == chat.host.id && c.session_id == chat.session_id && c.block_id == chat.block_id));
+        }
+        self.save();
+        let control = chat.host.control().ok_or(EngineError::Offline)?;
+        self.block_on(async {
+            control.call("block.close", json!({"session_id": chat.session_id, "block_id": chat.block_id})).await?;
+            Ok::<_, EngineError>(())
+        })?;
+        Ok(())
+    }
+
+    fn chat(&self, chat_id: &str) -> Result<Arc<chat::ChatSession>> {
+        self.chats.lock().get(chat_id).cloned().ok_or(EngineError::NoChat)
+    }
+
+    // ----- pane chats: an agent pane read as a conversation, leaving the pane alone -----
+
+    /// Open a pane's conversation. Returns the local pane chat id; opening a pane that is
+    /// already open returns its id, and one whose reader exited is replaced. The pane itself
+    /// is not touched, so the desktop keeps showing it as it was.
+    pub fn open_pane_chat(&self, host_id: &str, session_id: &str, block_id: &str) -> Result<String> {
+        let open = self.pane_chats.lock().values().find(|p| p.host.id == host_id && p.session_id == session_id && p.block_id == block_id).map(|p| (p.id.clone(), p.ended()));
+        match open {
+            Some((id, false)) => {
+                // The screen is back: a turn ending under it must not also raise a notification.
+                if let Some(pane) = self.pane_chats.lock().get(&id) {
+                    pane.set_viewing(true);
+                }
+                return Ok(id);
+            }
+            // Its reader is gone, so this is a reopen: the dead one makes way for a fresh one.
+            Some((id, true)) => {
+                if let Some(old) = self.pane_chats.lock().remove(&id) {
+                    old.close();
+                }
+            }
+            None => {}
+        }
+        let host = self.host(host_id)?;
+        // The opening call needs a control connection; leave it up afterwards, as a chat does.
+        if host.control().is_none() {
+            host.send(HostCmd::Connect);
+        }
+        let (reader_block_id, ticket, cwd, compact) = self.block_on(pane_chat::open(&host, session_id, block_id))?;
+        let id = store::new_id("pane");
+        let pane = pane_chat::PaneChat::spawn(id.clone(), host, session_id, block_id, &reader_block_id, &cwd, compact, ticket, self.notifier.clone(), self.runtime.handle());
+        self.pane_chats.lock().insert(id.clone(), pane);
+        Ok(id)
+    }
+
+    /// A pane chat's timeline as last read; empty until its reader's first lines arrive.
+    pub fn pane_chat_items(&self, pane_chat_id: &str) -> Result<Vec<ChatItem>> {
+        Ok(self.pane_chat(pane_chat_id)?.items())
+    }
+
+    /// A pane chat's state as last reported: the phase, the pane's directory, and the model and
+    /// effort the agent last ran at. State only streams when it changes, so a reader that attached
+    /// late (opening is not instant, and the replay starts at once) reads the current value here.
+    pub fn pane_chat_state(&self, pane_chat_id: &str) -> Result<ChatState> {
+        Ok(self.pane_chat(pane_chat_id)?.state())
+    }
+
+    /// Ask a pane chat's reader for the stretch of conversation just before what the page has.
+    /// The older items come back on the chat's event stream, prepended by the engine. False when
+    /// the first page has not landed yet, so nothing was asked for.
+    pub fn pane_chat_more(&self, pane_chat_id: &str) -> Result<bool> {
+        let pane = self.pane_chat(pane_chat_id)?;
+        self.block_on(pane.more())
+    }
+
+    /// Type a message into the pane (and press Enter), exactly as from the desktop keyboard.
+    pub fn pane_chat_send(&self, pane_chat_id: &str, text: &str) -> Result<()> {
+        let pane = self.pane_chat(pane_chat_id)?;
+        self.block_on(pane_chat::say(&pane, text))
+    }
+
+    /// Stop the pane's turn. Soft sends Escape (the agent stays alive); hard sends Ctrl-C,
+    /// which can end the agent process and its session.
+    pub fn pane_chat_interrupt(&self, host_id: &str, session_id: &str, block_id: &str, hard: bool) -> Result<()> {
+        let h = self.host(host_id)?;
+        self.block_on(pane_chat::interrupt(&h, session_id, block_id, hard))
+    }
+
+    /// Type named keys into the pane, for a dialog nothing could be parsed from.
+    pub fn pane_chat_keys(&self, host_id: &str, session_id: &str, block_id: &str, keys: Vec<String>) -> Result<()> {
+        let h = self.host(host_id)?;
+        self.block_on(pane_chat::send_keys(&h, session_id, block_id, &keys))
+    }
+
+    /// The answer the pane's agent is writing right now, read off its visible screen; `None`
+    /// when nothing readable is being written.
+    pub fn pane_chat_preview(&self, host_id: &str, session_id: &str, block_id: &str) -> Result<Option<String>> {
+        let h = self.host(host_id)?;
+        self.block_on(pane_preview::preview(&h, session_id, block_id))
+    }
+
+    /// Leave a pane chat's screen: stop reading and end its reader block, unless a turn is
+    /// still running — then the reader stays up (bounded) so the turn's end can still reach
+    /// the phone, which is the "finished" notification nobody would otherwise send. The pane
+    /// itself keeps running.
+    pub fn close_pane_chat(&self, pane_chat_id: &str) -> Result<()> {
+        let pane = self.pane_chat(pane_chat_id)?;
+        let open = pane.turn_open();
+        tracing::info!("pane chat {pane_chat_id}: screen left, turn open = {open}, items = {}", pane.items().len());
+        if open {
+            pane.set_viewing(false);
+            pane.start_watch(self.runtime.handle());
+            return Ok(());
+        }
+        self.pane_chats.lock().remove(pane_chat_id);
+        pane.close();
+        let control = pane.host.control().ok_or(EngineError::Offline)?;
+        self.block_on(async {
+            control.call("block.close", json!({"session_id": pane.session_id, "block_id": pane.reader_block_id})).await?;
+            Ok::<_, EngineError>(())
+        })?;
+        Ok(())
+    }
+
+    fn pane_chat(&self, pane_chat_id: &str) -> Result<Arc<pane_chat::PaneChat>> {
+        self.pane_chats.lock().get(pane_chat_id).cloned().ok_or(EngineError::NoPaneChat)
+    }
+
+    // ----- the choice a pane is waiting on -----
+
+    /// The dialog a pane's program is showing as a list of choices, or `None` when it shows
+    /// none. Read from the pane's screen; the block's own status names it when it can.
+    pub fn pane_prompt(&self, host_id: &str, session_id: &str, block_id: &str) -> Result<Option<PanePrompt>> {
+        let h = self.host(host_id)?;
+        let status = h.state.lock().block(session_id, block_id).and_then(|b| b.program().cloned());
+        self.block_on(pane_prompt::read(&h, session_id, block_id, status))
+    }
+
+    /// Take one of [`Engine::pane_prompt`]'s options, by its id, in the pane itself.
+    pub fn pane_prompt_answer(&self, host_id: &str, session_id: &str, block_id: &str, option_id: &str) -> Result<()> {
+        let h = self.host(host_id)?;
+        self.block_on(pane_prompt::answer(&h, session_id, block_id, option_id))
+    }
+
+    /// Answer with typed text through the option that takes it (`Type something else`).
+    pub fn pane_prompt_answer_text(&self, host_id: &str, session_id: &str, block_id: &str, option_id: &str, text: &str) -> Result<()> {
+        let h = self.host(host_id)?;
+        self.block_on(pane_prompt::answer_text(&h, session_id, block_id, option_id, text))
+    }
+
+    /// Submit a multi-part question's answers from its review step. Cancelling is the
+    /// review's other option, taken by id through [`Engine::pane_prompt_answer`].
+    pub fn pane_prompt_submit(&self, host_id: &str, session_id: &str, block_id: &str) -> Result<()> {
+        let h = self.host(host_id)?;
+        self.block_on(pane_prompt::submit(&h, session_id, block_id))
+    }
+
+    /// Move a multi-part question to another part (counting from 0) with its own arrow keys.
+    pub fn pane_prompt_switch(&self, host_id: &str, session_id: &str, block_id: &str, target_index: u32) -> Result<()> {
+        let h = self.host(host_id)?;
+        self.block_on(pane_prompt::switch(&h, session_id, block_id, target_index))
     }
 
     // ----- terminals -----
@@ -852,7 +1145,7 @@ const QUICK_REPLY_TIMEOUT: Duration = Duration::from_secs(12);
 const PREVIEW_BYTES: u64 = 16 * 1024;
 
 /// The host's control connection, waiting for one being made; the host's error when the attempt fails.
-async fn wait_for_control(h: &HostHandle, timeout: Duration) -> Result<rexc_client::Control> {
+pub(crate) async fn wait_for_control(h: &HostHandle, timeout: Duration) -> Result<rexc_client::Control> {
     let start = tokio::time::Instant::now();
     let mut tried = false;
     loop {
@@ -875,7 +1168,7 @@ async fn wait_for_control(h: &HostHandle, timeout: Duration) -> Result<rexc_clie
 }
 
 /// What a quick reply types: the text without trailing newlines, then Enter if asked.
-fn reply_data(text: &str, enter: bool) -> String {
+pub(crate) fn reply_data(text: &str, enter: bool) -> String {
     let text = text.trim_end_matches(['\r', '\n']);
     if enter { format!("{text}\r") } else { text.to_owned() }
 }

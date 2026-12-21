@@ -1,10 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A green prompt chevron and cursor on the dark tile: the terminal glyph. -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp"
-    android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#30D158"
-        android:pathData="M34,36 L52,54 L34,72 L40,78 L64,54 L40,30 Z" />
-    <path android:fillColor="#30D158"
-        android:pathData="M56,70 h22 v8 h-22 z" />
-</vector>
+<!-- Rex's own app icon, centred at a size that survives the adaptive mask: the gradient
+     tile fills the layer and the glyph sits inside the 72dp safe circle. A bitmap can't be
+     a themed (monochrome) icon, so that layer is left out. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <bitmap
+            android:gravity="fill"
+            android:src="@drawable/ic_launcher_rex" />
+    </item>
+    <item
+        android:width="68dp"
+        android:height="68dp"
+        android:gravity="center">
+        <bitmap android:src="@drawable/ic_launcher_rex" />
+    </item>
+</layer-list>

@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.namnv.rexc.navigation.PaneChat
 import dev.namnv.rexc.navigation.Terminal
 import dev.namnv.rexc.presentation.common.CollectSideEffect
 import dev.namnv.rexc.presentation.common.LocalSettings
@@ -28,6 +29,8 @@ fun TerminalRoute(
   onBack: () -> Unit,
   modifier: Modifier = Modifier,
   onOpen: (Terminal) -> Unit = {},
+  onOpenChat: (String) -> Unit = {},
+  onOpenPaneChat: (PaneChat) -> Unit = {},
   onRequest: (String) -> Unit = {},
   font: TerminalFont = TerminalFont.JETBRAINS_MONO,
   fontSize: Float = DEFAULT_FONT_SP,
@@ -59,6 +62,8 @@ fun TerminalRoute(
     when (effect) {
       is TerminalEffect.Message -> snackbar.showSnackbar(effect.text)
       is TerminalEffect.OpenTerminal -> onOpen(effect.terminal)
+      is TerminalEffect.OpenChat -> onOpenChat(effect.cwd)
+      is TerminalEffect.OpenPaneChat -> onOpenPaneChat(effect.paneChat)
       is TerminalEffect.Request -> onRequest(effect.id)
       is TerminalEffect.OpenUrl -> when (linkKind(effect.url)) {
         LinkKind.WEB -> context.openLink(Intent.ACTION_VIEW, effect.url)

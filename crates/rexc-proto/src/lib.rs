@@ -7,6 +7,7 @@
 //! without a server.
 
 pub mod apc;
+pub mod chat;
 pub mod control;
 pub mod data;
 pub mod key;

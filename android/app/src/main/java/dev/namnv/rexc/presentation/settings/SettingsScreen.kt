@@ -76,6 +76,11 @@ private val themes = listOf(
   Triple(ThemeMode.LIGHT, "Light", null),
   Triple(ThemeMode.DARK, "Dark", null),
   Triple(ThemeMode.TERMINAL, "Terminal", "Flat black everywhere, like the grid"),
+  Triple(
+    ThemeMode.TERMINAL_COLORS,
+    "Terminal colors",
+    "Wear the desktop terminal's own colors (or the theme picked under Terminal): its background, text and accents",
+  ),
 )
 
 /** App preferences, grouped the way you reach for them. Stateless. */
@@ -100,7 +105,7 @@ fun SettingsScreen(
     ) {
       Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = Space.xs)) {
         IconButton(onClick = onBack) {
-          Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Colors.ink)
+          Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Colors.control)
         }
         Text("Settings", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Colors.ink)
       }
@@ -122,16 +127,18 @@ private fun AppearanceSection(state: SettingsUiState, onEvent: (SettingsUiEvent)
       RadioRow(label, detail, selected = s.theme == mode) { onEvent(SettingsUiEvent.ThemeChanged(mode)) }
     }
     Divider()
-    val dynamicOn = s.dynamicColor && state.dynamicColorSupported && s.theme != ThemeMode.TERMINAL
+    val colorFromTheme = s.theme == ThemeMode.TERMINAL || s.theme == ThemeMode.TERMINAL_COLORS
+    val dynamicOn = s.dynamicColor && state.dynamicColorSupported && !colorFromTheme
     SwitchRow(
       title = "Dynamic color",
       detail = when {
         !state.dynamicColorSupported -> "Needs Android 12 or newer"
         s.theme == ThemeMode.TERMINAL -> "Off in the Terminal theme"
+        s.theme == ThemeMode.TERMINAL_COLORS -> "Off in the Terminal colors theme"
         else -> "Take the accent and surfaces from your wallpaper"
       },
       checked = dynamicOn,
-      enabled = state.dynamicColorSupported && s.theme != ThemeMode.TERMINAL,
+      enabled = state.dynamicColorSupported && !colorFromTheme,
       onChange = { onEvent(SettingsUiEvent.DynamicColorChanged(it)) },
     )
     Divider()
@@ -261,7 +268,7 @@ private fun AboutSection(version: String, onOpenLicenses: () -> Unit) {
     Divider()
     Column(Modifier.fillMaxWidth().clickable(onClickLabel = "Open", onClick = onOpenLicenses).padding(Space.l)) {
       Text("Open-source licenses", color = Colors.ink, fontSize = 16.sp)
-      Text("rexc and the code and libraries it ships", color = Colors.muted, fontSize = 12.sp)
+      Text("rexa and the code and libraries it ships", color = Colors.muted, fontSize = 12.sp)
     }
   }
 }

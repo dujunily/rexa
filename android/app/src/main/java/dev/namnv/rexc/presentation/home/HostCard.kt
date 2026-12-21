@@ -2,15 +2,10 @@ package dev.namnv.rexc.presentation.home
 
 import android.text.format.DateFormat
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -27,17 +22,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.SwipeToDismissBox
@@ -64,54 +59,31 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.namnv.rexc.core.ui.theme.Colors
 import dev.namnv.rexc.core.ui.theme.Motion
-import dev.namnv.rexc.core.ui.theme.Radius
 import dev.namnv.rexc.core.ui.theme.Space
-import dev.namnv.rexc.navigation.Terminal
 import dev.namnv.rexc.presentation.common.AgentBadge
 import dev.namnv.rexc.presentation.common.LiveDot
 import dev.namnv.rexc.presentation.common.MenuEntry
 import dev.namnv.rexc.presentation.common.pressScale
-import dev.namnv.rexc.presentation.common.sharedBoundsFor
 import uniffi.rexc_ffi.HostStatus
 import uniffi.rexc_ffi.ProgramState
 
 private const val COLLAPSED_CHEVRON_DEGREES = -90f
-private const val ICON_MORPH_SCALE = 0.6f
 private val badgeSize = 28.dp
+private val BUSY_SIZE = 16.dp
 
 /**
- * One server: header (tap folds it, long press drags it), its sessions, and a way to start another.
- * [dragHandle] carries the long-press gesture the list owns.
+ * One server's header: the name, how it is doing, the new-something entry and the menu. A tap
+ * folds the card; a long press drags it. [dragHandle] carries that gesture, the list owns it.
  */
 @Composable
-internal fun HostCard(
+internal fun HostHeader(
   host: HostUi,
+  edge: CardEdge,
   busy: Boolean,
   onEvent: (HomeUiEvent) -> Unit,
-  onSessionDialog: (SessionDialog) -> Unit,
   dragHandle: Modifier,
   modifier: Modifier = Modifier,
 ) {
-  Column(modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.card)).background(Colors.surface)) {
-    HostHeader(host, onEvent, dragHandle)
-    // Unfolds from under the header; folding is quicker, as leaving should be.
-    AnimatedVisibility(
-      visible = !host.collapsed,
-      enter = expandVertically(Motion.enter(), expandFrom = Alignment.Top) + fadeIn(Motion.enter()),
-      exit = shrinkVertically(Motion.leave(Motion.STANDARD), shrinkTowards = Alignment.Top) + fadeOut(Motion.leave()),
-    ) {
-      Column {
-        HostBody(host, onEvent, onSessionDialog)
-        if (host.status == HostStatus.CONNECTED) {
-          NewSessionRow(enabled = !busy, busy = busy) { onEvent(HomeUiEvent.NewSession(host.id)) }
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun HostHeader(host: HostUi, onEvent: (HomeUiEvent) -> Unit, dragHandle: Modifier) {
   val chevron by animateFloatAsState(
     if (host.collapsed) COLLAPSED_CHEVRON_DEGREES else 0f,
     animationSpec = Motion.settle(),
@@ -119,7 +91,8 @@ private fun HostHeader(host: HostUi, onEvent: (HomeUiEvent) -> Unit, dragHandle:
   )
   val dot by animateColorAsState(hostColor(host.status), Motion.move(), label = "hostDot")
   Row(
-    Modifier.fillMaxWidth().clickable { onEvent(HomeUiEvent.ToggleCollapsed(host.id)) }.then(dragHandle)
+    modifier.fillMaxWidth().hostCard(edge).clickable { onEvent(HomeUiEvent.ToggleCollapsed(host.id)) }
+      .then(dragHandle)
       .padding(start = Space.l, end = Space.xs, top = Space.s, bottom = Space.s),
     verticalAlignment = Alignment.CenterVertically,
   ) {
@@ -140,39 +113,71 @@ private fun HostHeader(host: HostUi, onEvent: (HomeUiEvent) -> Unit, dragHandle:
       )
     }
     host.state?.takeIf { host.collapsed && it != ProgramState.IDLE }?.let { LiveDot(it, 10.dp) }
-    Icon(
-      Icons.Default.ExpandMore,
-      contentDescription = if (host.collapsed) "Expand" else "Collapse",
-      tint = Colors.muted,
-      modifier = Modifier.padding(horizontal = Space.s).rotate(chevron),
-    )
+    if (host.status == HostStatus.CONNECTED) {
+      Icon(
+        Icons.Default.ExpandMore,
+        contentDescription = if (host.collapsed) "Expand" else "Collapse",
+        tint = Colors.muted,
+        modifier = Modifier.padding(horizontal = Space.s).rotate(chevron),
+      )
+    } else {
+      // The reconnect loop backs off up to half a minute between tries; this asks for one now
+      // instead of waiting the current sleep out.
+      IconButton(onClick = { onEvent(HomeUiEvent.Connect(host.id)) }) {
+        Icon(Icons.Default.Refresh, contentDescription = "Reconnect", tint = Colors.accent)
+      }
+    }
+    NewEntry(host, busy, onEvent)
     HostMenu(host, onEvent)
   }
 }
 
+/**
+ * The card's own "new something" entry, where the header can always reach it. Both calls make
+ * something on the desktop, so each says what it makes: a session is a fresh terminal, a
+ * conversation is a new agent in a window of its own — neither takes over an open pane.
+ */
 @Composable
-private fun HostBody(host: HostUi, onEvent: (HomeUiEvent) -> Unit, onSessionDialog: (SessionDialog) -> Unit) {
-  if (host.sessions.isEmpty()) {
-    EmptyHostRow(host, onConnect = { onEvent(HomeUiEvent.Connect(host.id)) })
-    return
+private fun NewEntry(host: HostUi, busy: Boolean, onEvent: (HomeUiEvent) -> Unit) {
+  var menu by remember { mutableStateOf(false) }
+  val pick = { event: HomeUiEvent ->
+    menu = false
+    onEvent(event)
   }
-  host.sessions.forEach { session ->
-    SwipeableSessionRow(
-      session = session,
-      sharedKey = Terminal(host.id, session.id).sharedKey,
-      stale = host.stale,
-      onOpen = { onEvent(HomeUiEvent.OpenSession(host.id, session.id)) },
-      onClose = { onSessionDialog(SessionDialog.Close(host.id, session)) },
-      onRename = { onSessionDialog(SessionDialog.Rename(host.id, session)) },
-    )
+  Box {
+    IconButton(onClick = { menu = true }, enabled = !busy) {
+      if (busy) {
+        CircularProgressIndicator(Modifier.size(BUSY_SIZE), strokeWidth = 2.dp, color = Colors.accent)
+      } else {
+        Icon(Icons.Default.Add, contentDescription = "New session or conversation", tint = Colors.accent)
+      }
+    }
+    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+      NewEntryItem("New session", "A fresh terminal on the desktop") { pick(HomeUiEvent.NewSession(host.id)) }
+      NewEntryItem("New conversation", "A new Claude chat in its own window") { pick(HomeUiEvent.NewChat(host.id)) }
+    }
   }
+}
+
+/** One new-something entry: what it makes, and a line saying what that is. */
+@Composable
+private fun NewEntryItem(title: String, hint: String, onClick: () -> Unit) {
+  DropdownMenuItem(
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Text(title, color = Colors.ink, fontSize = 15.sp)
+        Text(hint, color = Colors.muted, fontSize = 12.sp)
+      }
+    },
+    onClick = onClick,
+  )
 }
 
 /** What a server with nothing to list says: offline, still connecting, or simply no sessions yet. */
 @Composable
-private fun EmptyHostRow(host: HostUi, onConnect: () -> Unit) {
+internal fun EmptyHostRow(host: HostUi, edge: CardEdge, onConnect: () -> Unit, modifier: Modifier = Modifier) {
   Row(
-    Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s),
+    modifier.fillMaxWidth().hostCard(edge).padding(horizontal = Space.l, vertical = Space.s),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     when (host.status) {
@@ -204,9 +209,10 @@ private fun HostMenu(host: HostUi, onEvent: (HomeUiEvent) -> Unit) {
       menu = true
     }) { Icon(Icons.Default.MoreVert, contentDescription = "Server menu", tint = Colors.muted) }
     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-      if (host.status == HostStatus.OFFLINE) {
+      if (host.status != HostStatus.CONNECTED) {
         MenuEntry("Connect") { pick(HomeUiEvent.Connect(host.id)) }
-      } else {
+      }
+      if (host.status != HostStatus.OFFLINE) {
         MenuEntry("Disconnect") { pick(HomeUiEvent.Disconnect(host.id)) }
       }
       MenuEntry("Edit") { pick(HomeUiEvent.EditHostClicked(host.id)) }
@@ -215,38 +221,16 @@ private fun HostMenu(host: HostUi, onEvent: (HomeUiEvent) -> Unit) {
   }
 }
 
-@Composable
-private fun NewSessionRow(enabled: Boolean, busy: Boolean, onClick: () -> Unit) {
-  val tint = if (enabled) Colors.accent else Colors.muted
-  Row(
-    Modifier.fillMaxWidth().pressScale().clickable(
-      enabled = enabled,
-      onClick = onClick,
-    ).padding(horizontal = Space.l, vertical = Space.m),
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    // The plus shrinks away and the spinner grows in its place while the session is made.
-    AnimatedContent(targetState = busy, transitionSpec = { morph() }, label = "newSession") { spinning ->
-      if (spinning) {
-        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Colors.accent)
-      } else {
-        Icon(Icons.Default.Add, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
-      }
-    }
-    Spacer(Modifier.width(Space.s))
-    Text("New session", color = tint, fontSize = 15.sp)
-  }
-}
-
 /** Swipe right to rename, left to close; both only ask, the row always snaps back. */
 @Composable
-private fun SwipeableSessionRow(
+internal fun SwipeableSessionRow(
   session: SessionUi,
-  sharedKey: String,
+  edge: CardEdge,
   stale: Boolean,
-  onOpen: () -> Unit,
+  onToggle: () -> Unit,
   onClose: () -> Unit,
   onRename: () -> Unit,
+  modifier: Modifier = Modifier,
 ) {
   val close by rememberUpdatedState(onClose)
   val rename by rememberUpdatedState(onRename)
@@ -262,9 +246,10 @@ private fun SwipeableSessionRow(
   }
   SwipeToDismissBox(
     state = swipe,
+    modifier = modifier,
     backgroundContent = { SwipeBackground(swipe.dismissDirection) },
   ) {
-    SessionRow(session, stale, onOpen, Modifier.sharedBoundsFor(sharedKey))
+    SessionRow(session, edge, stale, onToggle)
   }
 }
 
@@ -281,15 +266,20 @@ private fun SwipeBackground(direction: SwipeToDismissBoxValue) {
 }
 
 /**
- * One line per session: who runs in it (badge with its state), the label, and what the
- * program is doing (or how many tabs it has). A new activity line slides up over the old.
- * A [stale] row fades its content, not its background, which hides the swipe actions.
+ * One session: who runs in it (badge with its state), the label, and what the program is doing
+ * (or how many tabs it has). A tap folds the session's tabs away. A [stale] row fades its
+ * content, not its background, which hides the swipe actions.
  */
 @Composable
-private fun SessionRow(session: SessionUi, stale: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun SessionRow(session: SessionUi, edge: CardEdge, stale: Boolean, onToggle: () -> Unit) {
   val content = if (stale) Modifier.alpha(STALE_ALPHA) else Modifier
+  val chevron by animateFloatAsState(
+    if (session.collapsed) COLLAPSED_CHEVRON_DEGREES else 0f,
+    animationSpec = Motion.settle(),
+    label = "sessionChevron",
+  )
   Row(
-    modifier.fillMaxWidth().pressScale().background(Colors.surface).clickable(onClick = onClick)
+    Modifier.fillMaxWidth().hostCard(edge).pressScale().clickable(onClick = onToggle)
       .padding(horizontal = Space.l, vertical = Space.m),
     verticalAlignment = Alignment.CenterVertically,
   ) {
@@ -307,7 +297,12 @@ private fun SessionRow(session: SessionUi, stale: Boolean, onClick: () -> Unit, 
       }
     }
     Spacer(Modifier.width(Space.s))
-    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Colors.line, modifier = Modifier.size(18.dp))
+    Icon(
+      Icons.Default.ExpandMore,
+      contentDescription = if (session.collapsed) "Expand session" else "Collapse session",
+      tint = Colors.line,
+      modifier = Modifier.size(18.dp).rotate(chevron),
+    )
   }
 }
 
@@ -315,7 +310,3 @@ private fun SessionRow(session: SessionUi, stale: Boolean, onClick: () -> Unit, 
 private fun tickerTape() =
   (slideInVertically(Motion.enter(Motion.STANDARD)) { it / 2 } + fadeIn(Motion.enter(Motion.STANDARD)))
     .togetherWith(slideOutVertically(Motion.leave()) { -it / 2 } + fadeOut(Motion.leave()))
-
-/** One small icon turning into another: shrink and fade out, grow and fade in. */
-private fun morph() = (scaleIn(Motion.enter(Motion.STANDARD), ICON_MORPH_SCALE) + fadeIn(Motion.enter(Motion.STANDARD)))
-  .togetherWith(scaleOut(Motion.leave(), ICON_MORPH_SCALE) + fadeOut(Motion.leave()))

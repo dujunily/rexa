@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use rexc_client::{DataEvent, DataStream};
 use rexc_proto::{TERMINAL_DATA_REF, TERMINAL_SUBPROTOCOL};
-use rexc_term::Terminal;
+use rexc_term::{Rgb, Terminal, Theme};
 use serde_json::json;
 use tokio::sync::mpsc;
 
@@ -137,6 +137,9 @@ pub struct TerminalRegistry {
     visible: Mutex<Option<u64>>,
     /// The app is on screen. Off (background) until the UI says otherwise.
     foreground: AtomicBool,
+    /// The colors each host's blocks last reported, from any stream that carried them: the
+    /// desktop client's theme for the blocks it owns.
+    themes: Mutex<HashMap<String, Theme>>,
 }
 
 impl TerminalRegistry {
@@ -177,6 +180,32 @@ impl TerminalRegistry {
 
     pub fn get(&self, id: u64) -> Option<Arc<TerminalHandle>> {
         self.terminals.lock().get(&id).cloned()
+    }
+
+    /// The colors a host's terminals last received from the server: the desktop client's theme
+    /// for the blocks it owns. Recorded by any stream of that host that carried a theme.
+    pub fn server_theme(&self, host_id: &str) -> Option<Theme> {
+        self.themes.lock().get(host_id).cloned()
+    }
+
+    /// A stream carried the server's theme for a host: keep it, when it names both colors.
+    pub fn note_theme(&self, host_id: &str, theme: Theme) {
+        if theme.background.is_some() && theme.foreground.is_some() {
+            self.themes.lock().insert(host_id.to_string(), theme);
+        }
+    }
+
+    /// The same, as a theme message delivers it: hex strings and `index=hex` palette entries.
+    pub fn note_theme_message(&self, host_id: &str, foreground: Option<&str>, background: Option<&str>, cursor: Option<&str>, palette: &[String]) {
+        let palette = palette
+            .iter()
+            .filter_map(|entry| {
+                let (i, hex) = entry.split_once('=')?;
+                Some((i.trim().parse::<u8>().ok()?, Rgb::parse_hex(hex)?))
+            })
+            .collect();
+        let theme = Theme { foreground: foreground.and_then(Rgb::parse_hex), background: background.and_then(Rgb::parse_hex), cursor: cursor.and_then(Rgb::parse_hex), palette, ..Theme::default() };
+        self.note_theme(host_id, theme);
     }
 
     pub fn remove(&self, id: u64) -> Option<Arc<TerminalHandle>> {
@@ -465,6 +494,7 @@ async fn handle_data(t: &Arc<TerminalHandle>, ev: DataEvent, want_ticket: &mut b
         }
         DataEvent::Theme { foreground, background, cursor, palette, .. } => {
             t.term.lock().apply_theme(foreground.as_deref(), background.as_deref(), cursor.as_deref(), &palette);
+            t.host.terminals.note_theme_message(&t.host.id, foreground.as_deref(), background.as_deref(), cursor.as_deref(), &palette);
             t.notifier.terminal(t.id);
         }
         DataEvent::ChildExited { exit_code } => t.update(|i| i.exit_code = Some(exit_code)),

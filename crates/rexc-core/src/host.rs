@@ -23,15 +23,17 @@ use crate::{Alert, AlertKind, Event};
 
 const MIN_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
-const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+// The probe runs after a network change; it must tolerate a relayed mobile link where one
+// call takes one to two seconds, or a working connection is declared dead and torn down.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(12);
 const VIEW_DEBOUNCE: Duration = Duration::from_millis(40);
 /// The cache is written this long after a change, folding the changes in between into one write.
 const CACHE_DEBOUNCE: Duration = Duration::from_secs(2);
 /// A Blocked, Error or Done alert waits this long and goes out only if the status held,
 /// so an agent flapping through a state does not buzz the phone.
 const ALERT_GRACE: Duration = Duration::from_secs(1);
-const TITLE_MAX: usize = 160;
-const BODY_MAX: usize = 512;
+pub(crate) const TITLE_MAX: usize = 160;
+pub(crate) const BODY_MAX: usize = 512;
 
 #[derive(Debug)]
 pub enum HostCmd {
@@ -583,13 +585,16 @@ fn apply_block_event(host: &Arc<HostHandle>, session_id: &str, block_id: &str, e
         let b = s.and_then(|s| s.block(block_id));
         (st.name.clone(), s.map(|s| s.label.clone()).unwrap_or_default(), w.map(|w| w.display_name()).unwrap_or_default(), b.and_then(|b| b.app_name()))
     };
-    let make_alert = |kind: AlertKind, title: String, body: String| Alert {
+    let make_alert = |kind: AlertKind, title: String, body: String, block_label: String, block_title: Option<String>, app: Option<String>| Alert {
         host_id: host.id.clone(),
         host_name: host_name.clone(),
         session_id: session_id.to_string(),
         session_label: session_label.clone(),
         block_id: block_id.to_string(),
         window_label: window_label.clone(),
+        block_label,
+        block_title,
+        app,
         kind,
         title: safe_text(&title, TITLE_MAX),
         body: safe_text(&body, BODY_MAX),
@@ -615,13 +620,17 @@ fn apply_block_event(host: &Arc<HostHandle>, session_id: &str, block_id: &str, e
                 let app = record.effective_app.clone().or(record.app.clone()).or(app_before.clone()).unwrap_or_else(|| "program".into());
                 let body = record.msg.clone().or(record.title.clone()).unwrap_or_default();
                 let key = AlertKey { state: record.state, kind: record.kind.clone(), msg: record.msg.clone() };
+                // The pane's name and the conversation's own title, so a notification says
+                // which pane it came from and what it was about.
+                let block_label = b.display_title().unwrap_or_else(|| b.label.clone());
+                let block_title = b.lead_program().and_then(|p| p.title.clone()).filter(|t| !t.trim().is_empty());
                 // A status we already alerted about (re-registered program, reconnect, animated title) stays quiet.
                 if let Some(last) = host.alerted.lock().note(block_id, key.clone()) {
                     let was_working = previous == Some(ProgramState::Working) || last == Some(ProgramState::Working);
                     alert = match record.state {
-                        ProgramState::Blocked => Some(make_alert(AlertKind::Blocked { kind: record.kind.clone(), msg: record.msg.as_deref().map(prompt_msg) }, format!("{app} needs you"), body)),
-                        ProgramState::Error => Some(make_alert(AlertKind::Error, format!("{app} failed"), body)),
-                        ProgramState::Done if was_working => Some(make_alert(AlertKind::Done, format!("{app} finished"), body)),
+                        ProgramState::Blocked => Some(make_alert(AlertKind::Blocked { kind: record.kind.clone(), msg: record.msg.as_deref().map(prompt_msg) }, format!("{app} needs you"), body, block_label, block_title, Some(app))),
+                        ProgramState::Error => Some(make_alert(AlertKind::Error, format!("{app} failed"), body, block_label, block_title, Some(app))),
+                        ProgramState::Done if was_working => Some(make_alert(AlertKind::Done, format!("{app} finished"), body, block_label, block_title, Some(app))),
                         _ => None,
                     };
                     grace = alert.is_some().then_some((id, key));
@@ -635,7 +644,9 @@ fn apply_block_event(host: &Arc<HostHandle>, session_id: &str, block_id: &str, e
             }
             TerminalEvent::ChildExited { exit_code, .. } => b.exit_code = Some(exit_code),
             TerminalEvent::DesktopNotification { title, body } => {
-                alert = Some(make_alert(AlertKind::Notification, if title.is_empty() { app_before.clone().unwrap_or_else(|| host_name.clone()) } else { title }, body));
+                let block_label = b.display_title().unwrap_or_else(|| b.label.clone());
+                let block_title = b.lead_program().and_then(|p| p.title.clone()).filter(|t| !t.trim().is_empty());
+                alert = Some(make_alert(AlertKind::Notification, if title.is_empty() { app_before.clone().unwrap_or_else(|| host_name.clone()) } else { title }, body, block_label, block_title, app_before.clone()));
             }
             TerminalEvent::ClipboardWritten { text, .. } => {
                 if let Some(text) = text {
@@ -711,7 +722,7 @@ pub(crate) fn prompt_msg(msg: &str) -> String {
 /// Text from a program made safe for a notification: no control or bidi-override characters,
 /// whitespace runs as one space, at most `max` characters (the last an ellipsis when cut).
 // Adapted from sheprd (Apache-2.0): crates/sheprd-client/src/text.rs
-fn safe_text(text: &str, max: usize) -> String {
+pub(crate) fn safe_text(text: &str, max: usize) -> String {
     let mut out = String::new();
     let mut count = 0;
     let mut gap = false;
@@ -950,5 +961,41 @@ mod tests {
         assert_eq!(l.note("c", key(ProgramState::Done, "")), Some(None));
         l.forget("b");
         assert_eq!(l.note("b", key(ProgramState::Done, "")), Some(None));
+    }
+
+    #[tokio::test]
+    async fn an_alert_says_which_pane_it_came_from_and_what_it_is_about() {
+        let (host, alerts) = test_host();
+        {
+            let mut st = host.state.lock();
+            let b = st.block_mut("s", "b").unwrap();
+            b.label = "shell".into();
+            b.title = Some("臻选线上 bug 处理".into());
+        }
+        let record = ProgramStatus {
+            state: ProgramState::Blocked,
+            kind: Some("permission".into()),
+            msg: Some("approve Bash".into()),
+            title: Some("臻选线上 bug 处理".into()),
+            ..Default::default()
+        };
+        apply_block_event(&host, "s", "b", TerminalEvent::ProgramStatusChanged { id: "".into(), record });
+        past_grace().await;
+        let alert = alerts.0.lock().first().cloned().expect("an alert");
+        assert_eq!(alert.block_label, "臻选线上 bug 处理", "the pane's name, as the pane list shows it");
+        assert_eq!(alert.block_title.as_deref(), Some("臻选线上 bug 处理"), "the conversation's own title");
+
+        // A program that reports no title leaves the conversation unnamed; the pane's label
+        // still names the pane.
+        let (host, alerts) = test_host();
+        {
+            let mut st = host.state.lock();
+            st.block_mut("s", "b").unwrap().label = "shell".into();
+        }
+        status(&host, "", ProgramState::Blocked, "Allow Bash?");
+        past_grace().await;
+        let alert = alerts.0.lock().first().cloned().expect("an alert");
+        assert_eq!(alert.block_label, "shell");
+        assert_eq!(alert.block_title, None);
     }
 }

@@ -211,6 +211,26 @@ impl BlockState {
         })
     }
 
+    /// The record that speaks for this pane: what needs you first, then the newest report.
+    /// Unlike [`BlockState::program`] an agent that is working outranks one that reported an
+    /// error, because the list is about what is running now and a subagent's old error should
+    /// not hide the turn in progress.
+    pub fn lead_program(&self) -> Option<&ProgramStatus> {
+        fn rank(s: ProgramState) -> u8 {
+            match s {
+                ProgramState::Blocked => 5,
+                ProgramState::Working => 4,
+                ProgramState::Error => 3,
+                ProgramState::Done => 2,
+                ProgramState::Idle => 1,
+            }
+        }
+        self.programs.iter().max_by(|a, c| {
+            let at = |p: &ProgramStatus| p.updated_at.as_deref().and_then(time_ms);
+            rank(a.state).cmp(&rank(c.state)).then_with(|| at(a).cmp(&at(c)))
+        })
+    }
+
     pub fn program_state(&self) -> Option<ProgramState> {
         self.program().map(|p| p.state)
     }
@@ -230,10 +250,15 @@ impl BlockState {
         Some(t.to_string())
     }
 
+    /// The pane's directory as a plain path: `file://mac/Users/me/src` → `/Users/me/src`.
+    pub fn pwd_path(&self) -> Option<String> {
+        let p = self.pwd.as_deref()?;
+        Some(p.strip_prefix("file://").map(|rest| rest.split_once('/').map(|(_, path)| format!("/{path}")).unwrap_or_default()).unwrap_or(p.to_string()))
+    }
+
     /// Home directory shortened: `/Users/me/src` → `~/src` is the UI's job; this just gives the last component.
     pub fn pwd_short(&self) -> Option<String> {
-        let p = self.pwd.as_deref()?;
-        let p = p.strip_prefix("file://").map(|rest| rest.split_once('/').map(|(_, path)| format!("/{path}")).unwrap_or_default()).unwrap_or(p.to_string());
+        let p = self.pwd_path()?;
         Some(p.trim_end_matches('/').rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("/").to_string())
     }
 }
@@ -310,6 +335,149 @@ pub fn summaries_to_sessions(list: &[SessionSummary]) -> Vec<SessionState> {
     list.iter().map(|s| SessionState { session_id: s.session_id.clone(), label: s.label.clone(), ..Default::default() }).collect()
 }
 
+/// One open pane, for the phone's list of everything running on a host.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PaneInfo {
+    pub host_id: String,
+    pub session_id: String,
+    pub session_label: String,
+    pub window_id: String,
+    pub window_label: String,
+    pub block_id: String,
+    pub block_label: String,
+    /// The program's name (an agent's, such as `claude-code`), else the foreground process.
+    pub app: Option<String>,
+    /// The most urgent program state: idle, working, blocked, done or error.
+    pub state: Option<String>,
+    /// The pane's directory, when its pwd is known.
+    pub cwd: Option<String>,
+    /// The conversation's own name: the leading program record's `title`, else the terminal's
+    /// title, else the pane's label.
+    pub title: Option<String>,
+    /// What the leading program says it is doing, one line, as it reported it.
+    pub detail: Option<String>,
+    /// When the leading program last reported, in unix milliseconds.
+    pub updated_at_ms: Option<i64>,
+}
+
+/// Every pane a host has in a window, grouped session → window → pane as the tree holds them.
+/// Detached blocks (no window shows them) are not panes a person can open.
+pub fn panes(h: &HostState) -> Vec<PaneInfo> {
+    let mut out = Vec::new();
+    for s in &h.sessions {
+        for w in &s.windows {
+            for b in &w.blocks {
+                // A window can hold a block that is not a terminal (an app's own pane); the
+                // list is about terminals a chat can stand in for.
+                if !b.flavor.is_empty() && !b.flavor.starts_with(rexc_proto::TERMINAL_CREATOR) {
+                    continue;
+                }
+                let lead = b.lead_program();
+                let block_label = b.display_title().unwrap_or_else(|| b.label.clone());
+                // Nothing reported: no name of a conversation, nothing to say about it, no
+                // time. A pane the list never groups has nothing to show on its line.
+                // The terminal's own title is the pane's stable name. A program record's title
+                // is the conversation's latest subject — agents rewrite it as the talk moves —
+                // so it is only the fallback, for a block whose terminal has no title.
+                let (title, detail, updated_at_ms) = match lead {
+                    Some(p) => (
+                        b.display_title()
+                            .or_else(|| p.title.clone().filter(|t| !t.trim().is_empty()))
+                            .or_else(|| Some(block_label.clone()).filter(|l| !l.trim().is_empty())),
+                        p.msg.as_deref().map(str::trim).filter(|m| !m.is_empty()).map(str::to_owned),
+                        p.updated_at.as_deref().and_then(time_ms),
+                    ),
+                    None => (None, None, None),
+                };
+                out.push(PaneInfo {
+                    host_id: h.host_id.clone(),
+                    session_id: s.session_id.clone(),
+                    session_label: s.label.clone(),
+                    window_id: w.window_id.clone(),
+                    window_label: w.display_name(),
+                    block_id: b.block_id.clone(),
+                    block_label,
+                    app: b.app_name(),
+                    state: b.program_state().map(state_name).map(str::to_owned),
+                    cwd: b.pwd_path(),
+                    title,
+                    detail,
+                    updated_at_ms,
+                });
+            }
+        }
+    }
+    out
+}
+
+fn state_name(s: ProgramState) -> &'static str {
+    match s {
+        ProgramState::Idle => "idle",
+        ProgramState::Working => "working",
+        ProgramState::Blocked => "blocked",
+        ProgramState::Done => "done",
+        ProgramState::Error => "error",
+    }
+}
+
+/// A program's report time, such as `2026-12-16T18:28:51.914682+08:00`, in unix milliseconds.
+/// The offset is part of the stamp: the same instant written in UTC reads the same, which is
+/// what lets two reports be compared. Anything else yields `None` rather than a wrong time.
+fn time_ms(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
+        return None;
+    }
+    let num = |from: usize, to: usize| -> Option<i64> { s.get(from..to)?.parse().ok() };
+    let (y, mo, d) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
+    let (h, mi, sec) = (num(11, 13)?, num(14, 16)?, num(17, 19)?);
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || sec > 60 {
+        return None;
+    }
+    let mut at = 19;
+    let mut ms = 0;
+    if b.get(at) == Some(&b'.') {
+        at += 1;
+        let start = at;
+        while at < b.len() && b[at].is_ascii_digit() {
+            at += 1;
+        }
+        let frac = &s[start..at];
+        if frac.is_empty() {
+            return None;
+        }
+        // Only milliseconds are kept, with the rest of the fraction cut off.
+        for (i, c) in frac.chars().take(3).enumerate() {
+            ms += (c as i64 - i64::from(b'0')) * 10i64.pow(2 - i as u32);
+        }
+    }
+    let offset = match b.get(at)? {
+        b'Z' | b'z' => {
+            at += 1;
+            0
+        }
+        sign @ (b'+' | b'-') => {
+            let oh = num(at + 1, at + 3)?;
+            let rest = s.get(at + 3..)?;
+            let (om, width) = match rest.strip_prefix(':') {
+                Some(mins) => (mins.get(0..2)?.parse::<i64>().ok()?, 3),
+                None => (rest.get(0..2)?.parse::<i64>().ok()?, 2),
+            };
+            if oh > 23 || om > 59 {
+                return None;
+            }
+            at += 3 + width;
+            let offset = oh * 3600 + om * 60;
+            if *sign == b'-' { -offset } else { offset }
+        }
+        _ => return None,
+    };
+    if at != b.len() {
+        return None;
+    }
+    Some((crate::pane_chat::days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + sec - offset) * 1000 + ms)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,5 +526,133 @@ mod tests {
         assert_eq!(items[0].window_label, "claude");
         assert!(is_generated_label("Window 89abcdef"));
         assert!(!is_generated_label("Window notes"));
+    }
+
+    #[test]
+    fn panes_group_by_session_and_window_and_skip_what_is_not_a_terminal() {
+        let agent = BlockState {
+            block_id: "b1".into(),
+            label: "shell".into(),
+            title: Some("⠋ claude".into()),
+            flavor: "com.superlogical.terminal.shell".into(),
+            pwd: Some("file://mac/Users/me/src".into()),
+            process: Some("claude".into()),
+            programs: vec![ProgramStatus { state: ProgramState::Working, app: Some("claude-code".into()), title: Some("a subject the agent rewrote".into()), ..Default::default() }],
+            ..Default::default()
+        };
+        let plain = BlockState { block_id: "b2".into(), label: "shell".into(), flavor: "com.superlogical.terminal.shell".into(), ..Default::default() };
+        let foreign = BlockState { block_id: "b3".into(), flavor: "com.example.editor".into(), ..Default::default() };
+        let host = HostState {
+            host_id: "h".into(),
+            name: "mac".into(),
+            sessions: vec![SessionState {
+                session_id: "s".into(),
+                label: "work".into(),
+                windows: vec![WindowState { window_id: "w".into(), label: "main".into(), blocks: vec![agent, plain, foreign], ..Default::default() }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let got = panes(&host);
+        assert_eq!(got.iter().map(|p| p.block_id.as_str()).collect::<Vec<_>>(), ["b1", "b2"], "a non-terminal block is not a pane");
+        assert_eq!(got[0].session_label, "work");
+        assert_eq!(got[0].window_label, "main");
+        assert_eq!(got[0].block_label, "⠋ claude", "the pane shows the title its program set");
+        assert_eq!(got[0].app.as_deref(), Some("claude-code"));
+        assert_eq!(got[0].state.as_deref(), Some("working"));
+        assert_eq!(got[0].cwd.as_deref(), Some("/Users/me/src"));
+        assert_eq!(got[0].title.as_deref(), Some("⠋ claude"), "the terminal's own title is the stable name; a record title the agent rewrites is not");
+        assert_eq!(got[0].detail, None);
+        assert_eq!(got[0].updated_at_ms, None);
+        assert_eq!(got[1].app, None);
+        assert_eq!(got[1].state, None);
+        assert_eq!(got[1].cwd, None);
+        assert_eq!((got[1].title.as_deref(), got[1].detail.as_deref(), got[1].updated_at_ms), (None, None, None));
+        assert_eq!(got[1].block_label, "shell", "without a title the label stands in");
+    }
+
+    #[test]
+    fn pwd_path_unwraps_the_file_url() {
+        let mut b = BlockState { pwd: Some("file://mac/Users/me/src".into()), ..Default::default() };
+        assert_eq!(b.pwd_path().as_deref(), Some("/Users/me/src"));
+        assert_eq!(b.pwd_short().as_deref(), Some("src"));
+        b.pwd = Some("/srv/app/".into());
+        assert_eq!(b.pwd_path().as_deref(), Some("/srv/app/"));
+        assert_eq!(b.pwd_short().as_deref(), Some("app"));
+        b.pwd = None;
+        assert_eq!(b.pwd_path(), None);
+    }
+
+    fn pane_of(block: BlockState) -> PaneInfo {
+        let host = HostState {
+            host_id: "h".into(),
+            name: "mac".into(),
+            sessions: vec![SessionState {
+                session_id: "s".into(),
+                label: "work".into(),
+                windows: vec![WindowState { window_id: "w".into(), label: "main".into(), blocks: vec![block], ..Default::default() }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        panes(&host).remove(0)
+    }
+
+    #[test]
+    fn a_pane_line_leads_with_what_needs_you_then_with_what_is_newest() {
+        let mut b = BlockState { label: "claude".into(), ..Default::default() };
+        b.programs.push(ProgramStatus { state: ProgramState::Working, msg: Some("busy".into()), updated_at: Some("2026-12-16T18:21:17.306764+08:00".into()), ..Default::default() });
+        b.programs.push(ProgramStatus { id: "sub".into(), state: ProgramState::Blocked, kind: Some("permission".into()), msg: Some("approve Bash".into()), updated_at: Some("2026-12-16T18:10:00.000000+08:00".into()), ..Default::default() });
+        let info = pane_of(b);
+        assert_eq!(info.state.as_deref(), Some("blocked"));
+        assert_eq!(info.detail.as_deref(), Some("approve Bash"), "a blocked subagent outranks a newer working record");
+        assert_eq!(info.updated_at_ms, Some(1_797_415_800_000), "18:10 +08:00 is 10:10 UTC");
+        assert_eq!(info.title.as_deref(), Some("claude"));
+
+        // Two records of one rank: the newer one speaks.
+        let mut b = BlockState { label: "claude".into(), ..Default::default() };
+        b.programs.push(ProgramStatus { id: "a".into(), state: ProgramState::Working, msg: Some("older".into()), updated_at: Some("2026-12-16T18:10:00+08:00".into()), ..Default::default() });
+        b.programs.push(ProgramStatus { id: "b".into(), state: ProgramState::Working, msg: Some("newer".into()), updated_at: Some("2026-12-16T18:21:17+08:00".into()), ..Default::default() });
+        assert_eq!(pane_of(b).detail.as_deref(), Some("newer"));
+
+        // An agent that is working outranks one that reported an error: the list is about what
+        // runs now. `state` keeps its own order, where an error is the more urgent alert.
+        let mut b = BlockState { label: "claude".into(), ..Default::default() };
+        b.programs.push(ProgramStatus { state: ProgramState::Error, msg: Some("boom".into()), updated_at: Some("2026-12-16T18:21:17+08:00".into()), ..Default::default() });
+        b.programs.push(ProgramStatus { id: "sub".into(), state: ProgramState::Working, msg: Some("editing".into()), updated_at: Some("2026-12-16T18:10:00+08:00".into()), ..Default::default() });
+        let info = pane_of(b);
+        assert_eq!(info.detail.as_deref(), Some("editing"));
+        assert_eq!(info.state.as_deref(), Some("error"));
+    }
+
+    #[test]
+    fn a_pane_line_names_the_conversation_from_its_terminal_then_its_record_then_the_label() {
+        let working = |title: Option<&str>| ProgramStatus { state: ProgramState::Working, title: title.map(Into::into), ..Default::default() };
+        // The terminal's own title wins: it is the stable name, where a record title is a
+        // subject the agent rewrites as the conversation moves.
+        let b = BlockState { label: "claude".into(), title: Some("π - rexc".into()), programs: vec![working(Some("rexc UI 六项优化"))], ..Default::default() };
+        assert_eq!(pane_of(b).title.as_deref(), Some("π - rexc"));
+        // Without one, the record's title.
+        let b = BlockState { label: "claude".into(), title: Some("jundu@mac:~/src".into()), programs: vec![working(Some("rexc UI 六项优化"))], ..Default::default() };
+        assert_eq!(pane_of(b).title.as_deref(), Some("rexc UI 六项优化"));
+        // A shell's own prompt-ish title is not a name, and neither is nothing.
+        let b = BlockState { label: "claude".into(), title: Some("jundu@mac:~/src".into()), programs: vec![working(None)], ..Default::default() };
+        assert_eq!(pane_of(b).title.as_deref(), Some("claude"));
+        // Nothing reported at all: no name, nothing to say, no time.
+        let b = BlockState { label: "claude".into(), title: Some("π - rexc".into()), ..Default::default() };
+        let info = pane_of(b);
+        assert_eq!((info.title, info.detail, info.updated_at_ms, info.state), (None, None, None, None));
+    }
+
+    #[test]
+    fn report_times_keep_their_offset() {
+        assert_eq!(time_ms("2026-12-16T18:10:00+08:00"), Some(1_797_415_800_000));
+        assert_eq!(time_ms("2026-12-16T10:10:00.000Z"), Some(1_797_415_800_000));
+        assert_eq!(time_ms("2026-12-16T05:10:00-05:00"), Some(1_797_415_800_000));
+        assert_eq!(time_ms("2026-12-16T18:10:00.123456+0800"), Some(1_797_415_800_123));
+        // A stamp whose offset this cannot place is no time at all.
+        assert_eq!(time_ms("2026-12-16T18:10:00"), None);
+        assert_eq!(time_ms("2026-12-16T18:10:00+08:00 "), None);
+        assert_eq!(time_ms("yesterday"), None);
     }
 }

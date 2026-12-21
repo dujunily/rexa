@@ -22,7 +22,9 @@ android {
   compileSdk = 37
 
   defaultConfig {
-    applicationId = "dev.namnv.rexc"
+    // A suffix lets a debug build sit beside the released app, which it can't replace: the
+    // debug key differs. Empty by default, so release builds keep the real id.
+    applicationId = "dev.namnv.rexc" + providers.gradleProperty("rexc.appIdSuffix").getOrElse("")
     minSdk = 28
     targetSdk = 36
     versionCode = providers.gradleProperty("rexc.versionCode").map(String::toInt).getOrElse(1)

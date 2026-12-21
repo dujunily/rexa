@@ -22,7 +22,9 @@ use crate::{ClientError, Result};
 
 pub const PLAIN_PORT: u16 = 7297;
 pub const TLS_PORT: u16 = 443;
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+// DNS, TCP, TLS and the WebSocket upgrade under one deadline. A phone on a relayed link
+// spends one to two seconds per round trip here; ten seconds left no room for a retransmit.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}

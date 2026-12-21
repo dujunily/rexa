@@ -54,8 +54,18 @@ async fn main() {
             // No connect first: the engine must bring the host up for this one call, as from a notification.
             tokio::task::spawn_blocking(move || with_engine(&addr, false, |e, h| Ok(e.quick_reply(h, &s, &b, &t, true, None)?)).map_err(|e| e.to_string())).await.unwrap_or_else(|e| Err(e.to_string())).map_err(Into::into)
         }
-        "upload" if args.len() >= 4 => {
-            let (addr, s, file) = (addr.clone(), args[2].clone(), std::path::PathBuf::from(&args[3]));
+        "chat" if args.len() >= 4 => {
+            let (addr, s, cwd) = (addr.clone(), args[2].clone(), args[3].clone());
+            let rest: Vec<String> = args[4..].to_vec();
+            let yes = rest.iter().any(|a| a == "--yes");
+            let first = rest.into_iter().find(|a| a != "--yes");
+            match tokio::task::spawn_blocking(move || chat(&addr, &s, &cwd, first.as_deref(), yes).map_err(|e| e.to_string())).await {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(e)) => Err(e.into()),
+                Err(e) => Err(e.into()),
+            }
+        }
+        "upload" if args.len() >= 4 => {            let (addr, s, file) = (addr.clone(), args[2].clone(), std::path::PathBuf::from(&args[3]));
             tokio::task::spawn_blocking(move || with_engine(&addr, true, |e, h| {
                 let bytes = std::fs::read(&file)?;
                 let name = file.file_name().and_then(|n| n.to_str()).ok_or("FILE needs a name")?;
@@ -215,8 +225,174 @@ fn screen(addr: &str, session_id: &str, block_id: &str, take: bool) -> Result<()
 }
 
 /// An engine with one host, optionally connected and loaded, for one call.
-fn with_engine(addr: &str, connect: bool, f: impl FnOnce(&rexc_core::Engine, &str) -> Result<(), Box<dyn std::error::Error>>) -> Result<(), Box<dyn std::error::Error>> {
-    use rexc_core::{Engine, EngineConfig, Event, HostStatus, Listener};
+/// `rexc chat ADDR SESSION CWD [TEXT]`: open a chat, print its timeline, then read lines from
+/// stdin as messages. Tool approvals are answered from stdin too: `y` allows, `n` denies.
+fn chat(addr: &str, session_id: &str, cwd: &str, first: Option<&str>, yes: bool) -> Result<(), Box<dyn std::error::Error>> {
+    use rexc_core::{ChatPhase, Engine, EngineConfig, Event, HostStatus, Listener};
+    struct Tx(std::sync::mpsc::Sender<Event>);
+    impl Listener for Tx {
+        fn on_event(&self, event: Event) {
+            let _ = self.0.send(event);
+        }
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let dir = std::env::temp_dir().join(format!("rexc-cli-chat-{}", std::process::id()));
+    let engine = Engine::new(
+        EngineConfig { data_dir: dir.clone(), app_name: "rexc-cli".into(), app_version: env!("CARGO_PKG_VERSION").into(), device_label: Some("cli".into()) },
+        std::sync::Arc::new(Tx(tx)),
+    );
+    let host_id = engine.add_host("cli", addr)?;
+    engine.connect(&host_id)?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let h = engine.host_state(&host_id)?;
+        if h.status == HostStatus::Connected && h.sessions.iter().any(|s| s.loaded) {
+            break;
+        }
+        if rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).is_err() {
+            return Err(format!("host did not connect: {:?}", h.error).into());
+        }
+    }
+
+    let chat_id = engine.open_chat(&host_id, session_id, cwd)?;
+    eprintln!("chat {chat_id}");
+    for item in engine.chat_history(&chat_id)? {
+        print_item(&item);
+    }
+    if let Some(text) = first {
+        engine.chat_say(&chat_id, text)?;
+        eprintln!("sent; type to continue, `y`/`n` for an approval, blank line to quit");
+    }
+
+    // Read stdin on its own thread: the loop below must keep draining engine events while
+    // the person isn't typing, and a blocking read would hold the timeline back.
+    let (line_tx, line_rx) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        let stdin = std::io::stdin();
+        loop {
+            let mut line = String::new();
+            match stdin.read_line(&mut line) {
+                Ok(0) | Err(_) => return,
+                Ok(_) => {
+                    if line_tx.send(line).is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+    });
+
+    // The approval the timeline last showed; `y`/`n` answers this one.
+    let mut pending: Option<String> = None;
+    let mut printer = Printer::new();
+    let mut finished = false;
+    loop {
+        let mut idle = true;
+        while let Ok(ev) = rx.try_recv() {
+            idle = false;
+            if let Event::Chat { chat_id: id, upsert, state, .. } = ev {
+                if id != chat_id {
+                    continue;
+                }
+                for item in upsert {
+                    printer.item(&item);
+                }
+                if let Some(st) = state {
+                    match &st.pending {
+                        Some(ask) if yes => {
+                            // `--yes` approves everything, for scripted runs.
+                            println!("[approve:auto] {} {}", ask.tool, ask.input_json);
+                            engine.chat_answer(&chat_id, &ask.id, true, None)?;
+                            pending = None;
+                        }
+                        Some(ask) => {
+                            println!("[approve?] {} {}", ask.tool, ask.input_json);
+                            pending = Some(ask.id.clone());
+                        }
+                        None => pending = None,
+                    }
+                    eprintln!("-- {}", match st.phase { ChatPhase::Idle => "idle", ChatPhase::Working => "working", ChatPhase::Exited => "exited" });
+                    finished |= st.phase == ChatPhase::Exited;
+                }
+            }
+        }
+        if finished {
+            break;
+        }
+
+        match line_rx.recv_timeout(if idle { Duration::from_millis(150) } else { Duration::from_millis(0) }) {
+            Ok(line) => {
+                let text = line.trim();
+                if text.is_empty() {
+                    break;
+                }
+                match text {
+                    "y" | "n" => match &pending {
+                        Some(id) => {
+                            engine.chat_answer(&chat_id, id, text == "y", None)?;
+                            pending = None;
+                        }
+                        None => eprintln!("nothing is waiting for an approval"),
+                    },
+                    _ => engine.chat_say(&chat_id, text)?,
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    engine.close_chat(&chat_id)?;
+    engine.remove_host(&host_id)?;
+    let _ = std::fs::remove_dir_all(dir);
+    Ok(())
+}
+
+fn print_item(item: &rexc_core::ChatItem) {
+    let body = item.text.trim_end();
+    match item.kind.as_str() {
+        "tool" => println!("[tool] {} {}", item.tool.as_deref().unwrap_or("?"), item.input_json.as_deref().unwrap_or("")),
+        "result" if item.is_error => println!("[result:error] {body}"),
+        other => println!("[{other}] {body}"),
+    }
+}
+
+/// `rexc chat`: the same items as above, but a streaming item reprints only what grew.
+struct Printer {
+    seen: std::collections::HashMap<String, usize>,
+}
+
+impl Printer {
+    fn new() -> Self {
+        Self { seen: Default::default() }
+    }
+
+    fn item(&mut self, item: &rexc_core::ChatItem) {
+        let printed = self.seen.get(&item.id).copied().unwrap_or(0);
+        let len = item.text.chars().count();
+        if printed > 0 && len > printed {
+            // Only the tail is new, so print that: the timeline replaces items by id and the
+            // terminal would otherwise repeat the whole answer on every token.
+            let tail: String = item.text.chars().skip(printed).collect();
+            print!("{tail}");
+            use std::io::Write;
+            let _ = std::io::stdout().flush();
+            self.seen.insert(item.id.clone(), len);
+            return;
+        }
+        if printed > 0 {
+            return;
+        }
+        let body = item.text.trim_end();
+        match item.kind.as_str() {
+            "tool" => println!("[tool] {} {}", item.tool.as_deref().unwrap_or("?"), item.input_json.as_deref().unwrap_or("")),
+            "result" if item.is_error => println!("[result:error] {body}"),
+            other => println!("[{other}] {body}"),
+        }
+        self.seen.insert(item.id.clone(), len);
+    }
+}
+
+fn with_engine(addr: &str, connect: bool, f: impl FnOnce(&rexc_core::Engine, &str) -> Result<(), Box<dyn std::error::Error>>) -> Result<(), Box<dyn std::error::Error>> {    use rexc_core::{Engine, EngineConfig, Event, HostStatus, Listener};
     struct Tx(std::sync::mpsc::Sender<Event>);
     impl Listener for Tx {
         fn on_event(&self, event: Event) {

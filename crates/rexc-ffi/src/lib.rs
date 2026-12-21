@@ -18,6 +18,10 @@ uniffi::setup_scaffolding!();
 pub enum RexcError {
     NoHost,
     NoTerminal,
+    NoChat,
+    NoPaneChat,
+    /// The pane has no foreground program with a Claude Code session behind it.
+    NotAnAgent,
     Offline,
     /// A reply's prompt is gone (answered, changed, or the program moved on); nothing was typed.
     NotWaiting,
@@ -30,6 +34,9 @@ impl std::fmt::Display for RexcError {
         match self {
             Self::NoHost => f.write_str("no such host"),
             Self::NoTerminal => f.write_str("no such terminal"),
+            Self::NoChat => f.write_str("no such chat"),
+            Self::NoPaneChat => f.write_str("no such pane chat"),
+            Self::NotAnAgent => f.write_str(&core::EngineError::NotAnAgent.to_string()),
             Self::Offline => f.write_str("host is not connected"),
             Self::NotWaiting => f.write_str(&core::EngineError::NotWaiting.to_string()),
             Self::Client(d) | Self::Io(d) => f.write_str(d),
@@ -44,11 +51,14 @@ impl From<core::EngineError> for RexcError {
         match e {
             core::EngineError::NoHost => Self::NoHost,
             core::EngineError::NoTerminal => Self::NoTerminal,
+            core::EngineError::NoChat => Self::NoChat,
+            core::EngineError::NoPaneChat => Self::NoPaneChat,
+            core::EngineError::NotAnAgent => Self::NotAnAgent,
             core::EngineError::Offline => Self::Offline,
             core::EngineError::NotWaiting => Self::NotWaiting,
             core::EngineError::Client(c) => Self::Client(c.to_string()),
             core::EngineError::Io(i) => Self::Io(i.to_string()),
-            core::EngineError::Connect(m) | core::EngineError::Upload(m) => Self::Client(m),
+            core::EngineError::Connect(m) | core::EngineError::Upload(m) | core::EngineError::Chat(m) => Self::Client(m),
         }
     }
 }
@@ -337,6 +347,285 @@ impl From<core::InboxItem> for InboxItem {
     }
 }
 
+// ---- chats ----
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ChatPhase {
+    /// Nothing runs; the next message starts the agent.
+    Idle,
+    /// The agent works on a turn.
+    Working,
+    /// The host is gone; the block may still hold the timeline.
+    Exited,
+}
+
+impl From<core::ChatPhase> for ChatPhase {
+    fn from(p: core::ChatPhase) -> Self {
+        match p {
+            core::ChatPhase::Idle => Self::Idle,
+            core::ChatPhase::Working => Self::Working,
+            core::ChatPhase::Exited => Self::Exited,
+        }
+    }
+}
+
+/// One entry of a chat's timeline. `kind` is `user`, `assistant`, `thinking`, `tool` or
+/// `result`; `tool` and `input_json` are set for `tool` items.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChatImage {
+    /// The image's media type as the transcript recorded it (`image/png`).
+    pub media_type: String,
+    /// The image's bytes, base64-encoded.
+    pub data: String,
+}
+
+impl From<core::ChatImage> for ChatImage {
+    fn from(i: core::ChatImage) -> Self {
+        Self { media_type: i.media_type, data: i.data }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ChatItem {
+    pub id: String,
+    pub kind: String,
+    pub text: String,
+    pub tool: Option<String>,
+    pub input_json: Option<String>,
+    /// The transcript's id for the tool call: a `tool` item's own, or the call a `result`
+    /// item answers. Match results to calls by it, not by their text.
+    pub tool_use_id: Option<String>,
+    pub is_error: bool,
+    /// Pictures the person attached, as the transcript stored them.
+    pub images: Vec<ChatImage>,
+    /// A shell command's error stream, for `shellout` items; `text` carries stdout.
+    pub stderr: Option<String>,
+    pub at_ms: i64,
+}
+
+impl From<core::ChatItem> for ChatItem {
+    fn from(i: core::ChatItem) -> Self {
+        Self {
+            id: i.id,
+            kind: i.kind,
+            text: i.text,
+            tool: i.tool,
+            input_json: i.input_json,
+            tool_use_id: i.tool_use_id,
+            is_error: i.is_error,
+            images: i.images.into_iter().map(Into::into).collect(),
+            stderr: i.stderr,
+            at_ms: i.at_ms,
+        }
+    }
+}
+
+/// A tool call that waits for the person's approval.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ChatAsk {
+    pub id: String,
+    pub tool: String,
+    pub input_json: String,
+    pub description: Option<String>,
+}
+
+impl From<core::ChatAsk> for ChatAsk {
+    fn from(a: core::ChatAsk) -> Self {
+        Self { id: a.id, tool: a.tool, input_json: a.input_json, description: a.description }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ChatState {
+    pub phase: ChatPhase,
+    pub cwd: String,
+    pub model: Option<String>,
+    /// The reasoning effort the agent reports, when it reports one.
+    pub effort: Option<String>,
+    /// The approval to show, when one waits.
+    pub pending: Option<ChatAsk>,
+}
+
+impl From<core::ChatState> for ChatState {
+    fn from(s: core::ChatState) -> Self {
+        Self { phase: s.phase.into(), cwd: s.cwd, model: s.model, effort: s.effort, pending: s.pending.map(Into::into) }
+    }
+}
+
+/// A chat that is open in the engine; pass `chat_id` back to the chat methods.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChatHandle {
+    pub chat_id: String,
+}
+
+// ---- panes ----
+
+/// One open pane, for the list that groups panes session → window → pane.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PaneInfo {
+    pub host_id: String,
+    pub session_id: String,
+    pub session_label: String,
+    pub window_id: String,
+    pub window_label: String,
+    pub block_id: String,
+    pub block_label: String,
+    /// The program's name (an agent's, such as `claude-code`), else the foreground process.
+    pub app: Option<String>,
+    /// The most urgent program state: idle, working, blocked, done or error.
+    pub state: Option<String>,
+    /// The pane's directory, when its pwd is known.
+    pub cwd: Option<String>,
+    /// The conversation's own name, for the list's first line.
+    pub title: Option<String>,
+    /// What the pane's program says it is doing, one line.
+    pub detail: Option<String>,
+    /// When the pane's program last reported, in unix milliseconds.
+    pub updated_at_ms: Option<i64>,
+}
+
+impl From<core::PaneInfo> for PaneInfo {
+    fn from(p: core::PaneInfo) -> Self {
+        Self {
+            host_id: p.host_id,
+            session_id: p.session_id,
+            session_label: p.session_label,
+            window_id: p.window_id,
+            window_label: p.window_label,
+            block_id: p.block_id,
+            block_label: p.block_label,
+            app: p.app,
+            state: p.state,
+            cwd: p.cwd,
+            title: p.title,
+            detail: p.detail,
+            updated_at_ms: p.updated_at_ms,
+        }
+    }
+}
+
+/// A pane's conversation that is open in the engine; pass `pane_chat_id` back to its methods.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PaneChatHandle {
+    pub pane_chat_id: String,
+}
+
+// ---- the choice a pane is waiting on ----
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PanePromptKind {
+    /// The program asks to do something (`Do you want to …?`).
+    Permission,
+    /// The program asks a question with answers to pick from.
+    Question,
+}
+
+impl From<core::PanePromptKind> for PanePromptKind {
+    fn from(k: core::PanePromptKind) -> Self {
+        match k {
+            core::PanePromptKind::Permission => Self::Permission,
+            core::PanePromptKind::Question => Self::Question,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PanePromptOption {
+    /// What an answer sends back: the option's number, or `"y"`/`"n"`.
+    pub id: String,
+    /// What the person reads.
+    pub label: String,
+    /// The option's own explanation, when the dialog draws one under its label.
+    pub description: Option<String>,
+    /// A refusal (No, Deny, Cancel): show it in the danger color.
+    pub is_danger: bool,
+    /// The option opens a box for typed text: send its id to `pane_prompt_answer_text`,
+    /// never to `pane_prompt_answer`.
+    pub is_custom: bool,
+    /// A multi-select row's tick, when the dialog draws checkboxes (`[✔]`).
+    pub checked: bool,
+}
+
+impl From<core::PanePromptOption> for PanePromptOption {
+    fn from(o: core::PanePromptOption) -> Self {
+        Self { id: o.id, label: o.label, description: o.description, is_danger: o.is_danger, is_custom: o.is_custom, checked: o.checked }
+    }
+}
+
+/// What a permission prompt asks to do, read from the lines above its question: the tool line,
+/// its description, the command or diff, and any warnings.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PanePromptDetails {
+    pub title: Option<String>,
+    pub summary: Option<String>,
+    /// The command or preview, one logical line each (terminal wraps joined).
+    pub body: Vec<String>,
+    /// The lines between the body and the question, warnings and auto-deny notes among them.
+    pub notes: Vec<String>,
+    /// Claude's auto-deny time as it printed it ("1:32").
+    pub deadline: Option<String>,
+}
+
+impl From<core::PanePromptDetails> for PanePromptDetails {
+    fn from(d: core::PanePromptDetails) -> Self {
+        Self { title: d.title, summary: d.summary, body: d.body, notes: d.notes, deadline: d.deadline }
+    }
+}
+
+/// A dialog a pane's program is showing, as choices to put in a sheet on the phone.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PanePrompt {
+    pub kind: PanePromptKind,
+    /// The dialog's question, or the answers its review step shows.
+    pub title: String,
+    pub options: Vec<PanePromptOption>,
+    /// The dialog's own key hints, when it shows any.
+    pub hint: Option<String>,
+    /// The tab of the question on screen, for a dialog with several parts (`Editor`).
+    pub header: Option<String>,
+    /// Which part is on screen, counting from 1.
+    pub index: Option<u32>,
+    /// How many parts the dialog has.
+    pub total: Option<u32>,
+    /// Every part's name, in the tab row's order; the review step is not one of them.
+    pub headers: Vec<String>,
+    /// Whether each part is answered (marked `✔` in the tab row), as long as `headers`.
+    pub answered: Vec<bool>,
+    /// Some option takes typed text (`Type something else`).
+    pub allows_custom: bool,
+    /// The screen is the review step that submits or cancels the answers, not a question.
+    /// Take its options like any other, or call `pane_prompt_submit`.
+    pub is_submit: bool,
+    /// The dialog's rows are checkboxes: ticking sends the digit and keeps the dialog open;
+    /// `pane_prompt_submit` moves on to the next question or the Submit row.
+    pub multi_select: bool,
+    /// What is being approved, for a permission prompt; null for an AskUserQuestion.
+    pub details: Option<PanePromptDetails>,
+    /// The prompt's own start scrolled off the screen read, so its details could not be read.
+    pub details_off_screen: bool,
+}
+
+impl From<core::PanePrompt> for PanePrompt {
+    fn from(p: core::PanePrompt) -> Self {
+        Self {
+            kind: p.kind.into(),
+            title: p.title,
+            options: p.options.into_iter().map(Into::into).collect(),
+            hint: p.hint,
+            header: p.header,
+            index: p.index,
+            total: p.total,
+            headers: p.headers,
+            answered: p.answered,
+            allows_custom: p.allows_custom,
+            is_submit: p.is_submit,
+            multi_select: p.multi_select,
+            details: p.details.map(Into::into),
+            details_off_screen: p.details_off_screen,
+        }
+    }
+}
+
 // ---- events ----
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
@@ -356,6 +645,12 @@ pub struct Alert {
     pub session_label: String,
     pub block_id: String,
     pub window_label: String,
+    /// The pane's name, the same one the pane list shows.
+    pub block_label: String,
+    /// The conversation title the pane's program reported, when it reported one.
+    pub block_title: Option<String>,
+    /// The program that raised the alert (`claude-code`), when it is known.
+    pub app: Option<String>,
     pub kind: AlertKind,
     pub title: String,
     pub body: String,
@@ -372,6 +667,11 @@ pub enum Event {
     OpenUrl { url: String },
     /// The bell rang in this terminal's block (throttled per terminal).
     Bell { terminal_id: u64 },
+    /// A chat's timeline changed: apply `upsert` and `remove`, and take `state` when it is here.
+    Chat { chat_id: String, upsert: Vec<ChatItem>, remove: Vec<String>, state: Option<ChatState> },
+    /// A pane chat's timeline changed, applied as for [`Event::Chat`]. `state` comes when the
+    /// reader's own state changes: once when its stream starts, and again when it ends.
+    PaneChat { pane_chat_id: String, upsert: Vec<ChatItem>, remove: Vec<String>, state: Option<ChatState> },
 }
 
 /// What a reply answers: the Blocked alert's or inbox item's kind and message, as it had them.
@@ -396,6 +696,9 @@ impl From<core::Event> for Event {
                     session_label: a.session_label,
                     block_id: a.block_id,
                     window_label: a.window_label,
+                    block_label: a.block_label,
+                    block_title: a.block_title,
+                    app: a.app,
                     kind: match a.kind {
                         core::AlertKind::Blocked { kind, msg } => AlertKind::Blocked { kind, message: msg },
                         core::AlertKind::Done => AlertKind::Done,
@@ -409,6 +712,8 @@ impl From<core::Event> for Event {
             core::Event::Clipboard { host_id, text } => Self::Clipboard { host_id, text },
             core::Event::OpenUrl { url } => Self::OpenUrl { url },
             core::Event::Bell { terminal_id } => Self::Bell { terminal_id },
+            core::Event::Chat { chat_id, upsert, remove, state } => Self::Chat { chat_id, upsert: upsert.into_iter().map(Into::into).collect(), remove, state: state.map(Into::into) },
+            core::Event::PaneChat { pane_chat_id, upsert, remove, state } => Self::PaneChat { pane_chat_id, upsert: upsert.into_iter().map(Into::into).collect(), remove, state: state.map(Into::into) },
         }
     }
 }
@@ -739,6 +1044,22 @@ impl Rexc {
             })
             .collect()
     }
+    /// The theme the desktop client last set on this host's terminals, for the app to wear when
+    /// the person asks for the terminal's own colors. `None` until a terminal of the host has
+    /// been open here: the theme arrives on the terminal's data stream.
+    pub fn desktop_theme(&self, host_id: String) -> Option<TerminalTheme> {
+        let theme = self.engine.server_theme(&host_id)?;
+        // A server theme may leave some of the 16 ANSI colors out; the dark built-in fills them
+        // so an accent is never drawn black.
+        let base = core::themes::builtin("Atom One Dark").unwrap_or_default();
+        let argb = |c: Option<core::Rgb>| c.unwrap_or_default().argb();
+        Some(TerminalTheme {
+            name: "Desktop".into(),
+            background: argb(theme.background),
+            foreground: argb(theme.foreground),
+            palette: (0..16).map(|i| argb(theme.palette_color(i).or_else(|| base.palette_color(i)))).collect(),
+        })
+    }
     pub fn move_host(&self, host_id: String, before_host_id: Option<String>) -> Result<()> {
         Ok(self.engine.move_host(&host_id, before_host_id.as_deref())?)
     }
@@ -836,6 +1157,106 @@ impl Rexc {
     }
     pub fn clear_terminal(&self, host_id: String, session_id: String, block_id: String) -> Result<()> {
         Ok(self.engine.clear_terminal(&host_id, &session_id, &block_id)?)
+    }
+
+    // chats (open_chat blocks until the block runs; call off the main thread)
+    /// Open a session's chat in `cwd`, or reattach to the one an earlier run left running.
+    pub fn open_chat(&self, host_id: String, session_id: String, cwd: String) -> Result<ChatHandle> {
+        Ok(ChatHandle { chat_id: self.engine.open_chat(&host_id, &session_id, &cwd)? })
+    }
+    /// The whole timeline as last synced; empty until the host's first snapshot.
+    pub fn chat_history(&self, chat_id: String) -> Result<Vec<ChatItem>> {
+        Ok(self.engine.chat_history(&chat_id)?.into_iter().map(Into::into).collect())
+    }
+    pub fn chat_say(&self, chat_id: String, text: String) -> Result<()> {
+        Ok(self.engine.chat_say(&chat_id, &text)?)
+    }
+    /// Answer the approval `id`. The card clears at once.
+    pub fn chat_answer(&self, chat_id: String, id: String, allow: bool, reason: Option<String>) -> Result<()> {
+        Ok(self.engine.chat_answer(&chat_id, &id, allow, reason.as_deref())?)
+    }
+    pub fn chat_interrupt(&self, chat_id: String) -> Result<()> {
+        Ok(self.engine.chat_interrupt(&chat_id)?)
+    }
+    pub fn close_chat(&self, chat_id: String) -> Result<()> {
+        Ok(self.engine.close_chat(&chat_id)?)
+    }
+
+    // pane chats (open_pane_chat blocks until the server has the reader; call off the main thread)
+    /// Every pane the host has in a window, grouped session → window → pane.
+    pub fn list_panes(&self, host_id: String) -> Result<Vec<PaneInfo>> {
+        Ok(self.engine.list_panes(&host_id)?.into_iter().map(Into::into).collect())
+    }
+    /// Read an agent pane's Claude Code conversation as a timeline, leaving the pane alone.
+    /// `NotAnAgent` when the pane runs no Claude Code session.
+    pub fn open_pane_chat(&self, host_id: String, session_id: String, block_id: String) -> Result<PaneChatHandle> {
+        Ok(PaneChatHandle { pane_chat_id: self.engine.open_pane_chat(&host_id, &session_id, &block_id)? })
+    }
+    /// Load one page of earlier messages into a pane chat; they arrive as a PaneChat event.
+    pub fn pane_chat_more(&self, pane_chat_id: String) -> Result<bool> {
+        Ok(self.engine.pane_chat_more(&pane_chat_id)?)
+    }
+
+    /// The whole timeline as last read; empty until the reader's first lines arrive.
+    pub fn pane_chat_items(&self, pane_chat_id: String) -> Result<Vec<ChatItem>> {
+        Ok(self.engine.pane_chat_items(&pane_chat_id)?.into_iter().map(Into::into).collect())
+    }
+    /// The chat's state as last reported. The event stream only carries changes, so a reader
+    /// that attached after one (opening and the replay race) reads the current value here.
+    pub fn pane_chat_state(&self, pane_chat_id: String) -> Result<ChatState> {
+        Ok(self.engine.pane_chat_state(&pane_chat_id)?.into())
+    }
+    /// Type a message into the pane and press Enter, as a person at the desktop would.
+    pub fn pane_chat_send(&self, pane_chat_id: String, text: String) -> Result<()> {
+        Ok(self.engine.pane_chat_send(&pane_chat_id, &text)?)
+    }
+    /// Stop the pane's turn: `hard` sends Ctrl-C (which can end the agent); otherwise Escape,
+    /// which ends the turn and leaves the agent alive.
+    pub fn pane_chat_interrupt(&self, host_id: String, session_id: String, block_id: String, hard: bool) -> Result<()> {
+        Ok(self.engine.pane_chat_interrupt(&host_id, &session_id, &block_id, hard)?)
+    }
+    /// Type named keys (`Enter`, `Escape`, `1`, `Up`, …) into the pane, in order.
+    pub fn pane_chat_keys(&self, host_id: String, session_id: String, block_id: String, keys: Vec<String>) -> Result<()> {
+        Ok(self.engine.pane_chat_keys(&host_id, &session_id, &block_id, keys)?)
+    }
+    /// The answer the agent is writing right now, scraped from the pane's visible screen.
+    pub fn pane_chat_preview(&self, host_id: String, session_id: String, block_id: String) -> Result<Option<String>> {
+        Ok(self.engine.pane_chat_preview(&host_id, &session_id, &block_id)?)
+    }
+    pub fn close_pane_chat(&self, pane_chat_id: String) -> Result<()> {
+        Ok(self.engine.close_pane_chat(&pane_chat_id)?)
+    }
+    /// The choice the pane's program is waiting on, or None when it waits on nothing this
+    /// app can show as options. Reads the pane's screen; does not touch it.
+    pub fn pane_prompt(&self, host_id: String, session_id: String, block_id: String) -> Result<Option<PanePrompt>> {
+        Ok(self.engine.pane_prompt(&host_id, &session_id, &block_id)?.map(Into::into))
+    }
+    /// Answer it with one of the options `pane_prompt` returned. Nothing is typed when the
+    /// dialog is gone by then (`NotWaiting`).
+    pub fn pane_prompt_answer(&self, host_id: String, session_id: String, block_id: String, option_id: String) -> Result<()> {
+        Ok(self.engine.pane_prompt_answer(&host_id, &session_id, &block_id, &option_id)?)
+    }
+    /// Answer with typed text through the option that takes it (`is_custom`). The text is
+    /// written as given, so a path with spaces reaches the program unchanged.
+    pub fn pane_prompt_answer_text(&self, host_id: String, session_id: String, block_id: String, option_id: String, text: String) -> Result<()> {
+        Ok(self.engine.pane_prompt_answer_text(&host_id, &session_id, &block_id, &option_id, &text)?)
+    }
+    /// Submit a multi-part question's answers from its review step (`is_submit`).
+    pub fn pane_prompt_submit(&self, host_id: String, session_id: String, block_id: String) -> Result<()> {
+        Ok(self.engine.pane_prompt_submit(&host_id, &session_id, &block_id)?)
+    }
+    /// Move a multi-part question to another part (counting from 0) with its own arrow keys.
+    /// Asking for the part already on screen does nothing.
+    pub fn pane_prompt_switch(&self, host_id: String, session_id: String, block_id: String, target_index: u32) -> Result<()> {
+        Ok(self.engine.pane_prompt_switch(&host_id, &session_id, &block_id, target_index)?)
+    }
+
+    // files
+    /// Upload bytes to the session's machine and return the path there, for a message that
+    /// points the agent at the file. Same path the phone's paste takes; the engine's own size
+    /// limit (16 MB) applies and is not repeated here.
+    pub fn upload_file_to_session(&self, host_id: String, session_id: String, name: String, bytes: Vec<u8>) -> Result<String> {
+        Ok(self.engine.upload_file(&host_id, &session_id, &name, &bytes)?)
     }
 
     // terminals
@@ -989,5 +1410,23 @@ mod tests {
     fn blank_cells_with_a_background_or_underline_are_kept() {
         let f = frame_of(b"\x1b[44m   \x1b[0m\x1b[4m  ");
         assert_eq!(f.lines[0].runs.len(), 2);
+    }
+
+    struct Quiet;
+
+    impl RexcListener for Quiet {
+        fn on_event(&self, _: Event) {}
+    }
+
+    #[test]
+    fn an_upload_for_an_unknown_host_is_refused_before_anything_is_sent() {
+        let dir = std::env::temp_dir().join("rexc-ffi-upload-test");
+        let rexc = Rexc::new(dir.to_string_lossy().into_owned(), "0".into(), None, Arc::new(Quiet));
+        // The call is a pass-through to `Engine::upload_file`: a host that isn't there is the
+        // one ending reachable without a server. The name and size checks live in the engine's
+        // upload and run only once there is a host to send to, so an odd name still fails on
+        // the host here rather than in the binding.
+        let err = rexc.upload_file_to_session("nope".into(), "session:x".into(), "../x".into(), vec![1, 2, 3]).unwrap_err();
+        assert!(matches!(err, RexcError::NoHost));
     }
 }

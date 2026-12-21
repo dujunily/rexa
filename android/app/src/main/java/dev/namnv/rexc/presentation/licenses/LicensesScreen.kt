@@ -78,7 +78,7 @@ fun LicensesScreen(
       item {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = Space.xs)) {
           IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Colors.ink)
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Colors.control)
           }
           Text("Open-source licenses", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Colors.ink)
         }

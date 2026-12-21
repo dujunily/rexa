@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -48,9 +49,13 @@ fun Modifier.pressScale(pressed: Float = PRESSED_SCALE): Modifier {
   }
 }
 
-/** When a screen opened; items that compose soon after it rise in, later ones (scrolled to) just appear. */
+/**
+ * When a screen opened; items that compose soon after it rise in, later ones (scrolled to) just
+ * appear. Saved with the screen's own state: leaving a screen and coming back to it is not a new
+ * opening, and the list must not replay its entrance every time.
+ */
 @Composable
-fun rememberScreenStart(): Long = remember { SystemClock.uptimeMillis() }
+fun rememberScreenStart(): Long = rememberSaveable { SystemClock.uptimeMillis() }
 
 /**
  * The entrance of the [index]th item of a list: a short rise and fade, staggered so the

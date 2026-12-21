@@ -26,10 +26,21 @@ pub struct HostRecord {
     pub theme: Option<String>,
 }
 
+/// A chat's block on a server. The block keeps running when the app goes away, so its id is
+/// kept here: the next run reattaches to the same conversation instead of starting a new one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatRecord {
+    pub host_id: String,
+    pub session_id: String,
+    pub block_id: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct Store {
     #[serde(default)]
     pub hosts: Vec<HostRecord>,
+    #[serde(default)]
+    pub chats: Vec<ChatRecord>,
 }
 
 impl Store {
@@ -105,6 +116,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rexc-store-{}", new_id("t")).replace(':', "-"));
         let mut s = Store::default();
         s.hosts.push(HostRecord { id: new_id("host"), name: "mac".into(), address: "mac.tail.ts.net".into(), last: LastPosition::default(), background_alerts: true, theme: Some("Snazzy".into()) });
+        s.chats.push(ChatRecord { host_id: "h".into(), session_id: "s".into(), block_id: "b".into() });
         s.save(&dir).unwrap();
         let back = Store::load(&dir);
         assert_eq!(back, s);
@@ -116,6 +128,7 @@ mod tests {
     fn loads_hosts_saved_before_themes() {
         let s: Store = serde_json::from_str(r#"{"hosts":[{"id":"h","name":"mac","address":"mac:1"}]}"#).unwrap();
         assert_eq!(s.hosts[0].theme, None);
+        assert!(s.chats.is_empty(), "a store from before chats loads with none");
     }
 
     fn store_of(ids: &[&str]) -> Store {
@@ -123,7 +136,7 @@ mod tests {
             .iter()
             .map(|id| HostRecord { id: id.to_string(), name: id.to_string(), address: String::new(), last: LastPosition::default(), background_alerts: false, theme: None })
             .collect();
-        Store { hosts }
+        Store { hosts, chats: Vec::new() }
     }
 
     fn order(s: &Store) -> Vec<&str> {

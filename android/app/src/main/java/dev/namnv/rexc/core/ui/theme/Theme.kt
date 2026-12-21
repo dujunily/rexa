@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -28,6 +29,7 @@ import androidx.core.view.WindowCompat
 import dev.namnv.rexc.R
 import dev.namnv.rexc.data.Settings
 import dev.namnv.rexc.data.ThemeMode
+import uniffi.rexc_ffi.TerminalTheme
 
 /**
  * One design system in two appearances: grouped paper by day, near-black at
@@ -42,6 +44,10 @@ internal data class Palette(
   val keyOn: Color,
   val line: Color,
   val ink: Color,
+  /** Code and other fixed-width content: a terminal prints it in its neutral, not its ink. */
+  val code: Color,
+  /** Icons and other controls: neutral, so the theme's text color stays on the text. */
+  val control: Color,
   val muted: Color,
   val accent: Color,
   val onAccent: Color,
@@ -62,6 +68,8 @@ internal val Light = Palette(
   keyOn = Color(0xFFDCE7FB),
   line = Color(0xFFD9D9DE),
   ink = Color(0xFF1C1C1E),
+  code = Color(0xFF1C1C1E),
+  control = Color(0xFF1C1C1E),
   muted = Color(0xFF63636A),
   accent = Color(0xFF0A62E8),
   onAccent = Color(0xFFFFFFFF),
@@ -82,6 +90,8 @@ internal val Dark = Palette(
   keyOn = Color(0xFF12345C),
   line = Color(0xFF2C2C2E),
   ink = Color(0xFFF2F2F7),
+  code = Color(0xFFF2F2F7),
+  control = Color(0xFFF2F2F7),
   muted = Color(0xFF98989F),
   accent = Color(0xFF0A84FF),
   onAccent = Color(0xFFFFFFFF),
@@ -112,6 +122,8 @@ object Colors {
   val keyOn: Color get() = palette.keyOn
   val line: Color get() = palette.line
   val ink: Color get() = palette.ink
+  val code: Color get() = palette.code
+  val control: Color get() = palette.control
   val muted: Color get() = palette.muted
   val accent: Color get() = palette.accent
   val onAccent: Color get() = palette.onAccent
@@ -179,18 +191,103 @@ internal fun contrast(a: Color, b: Color): Float {
   return (maxOf(x, y) + LUMINANCE_OFFSET) / (minOf(x, y) + LUMINANCE_OFFSET)
 }
 
+/**
+ * A terminal theme's colors as an app palette, so the phone looks like the terminal it belongs
+ * to: the terminals' background and text, a surface a shade off each, the accent from ANSI blue,
+ * and state colors from the ANSI red/green/yellow they are drawn in.
+ */
+internal fun terminalPalette(theme: TerminalTheme): Palette {
+  val bg = Color(theme.background.toLong())
+  val ink = Color(theme.foreground.toLong())
+  val ansi = theme.palette.map { Color(it.toLong()) }
+  fun ansiOr(index: Int, fallback: Color): Color = ansi.getOrNull(index) ?: fallback
+  val accent = ansiOr(ANSI_BLUE, Dark.accent)
+  val ok = ansiOr(ANSI_GREEN, Dark.ok)
+  val amber = ansiOr(ANSI_YELLOW, Dark.amber)
+  val danger = ansiOr(ANSI_RED, Dark.danger)
+  val dark = bg.luminance() < MID_LUMINANCE
+  // The theme's ink is for the body, where a terminal prints prose; its neutral (the light
+  // gray a terminal draws code and prompts in) carries everything else, so buttons and code
+  // do not come out in the ink's hue.
+  val neutral = ansiOr(if (dark) ANSI_BRIGHT else ANSI_BRIGHT_BLACK, ink)
+
+  // Surfaces climb from the background toward the neutral, not toward the ink: the chrome
+  // takes the theme's gray, its text color stays on the text.
+  fun mix(fraction: Float): Color = lerp(bg, neutral, fraction)
+  return Palette(
+    dark = dark,
+    bg = bg,
+    surface = mix(SURFACE_STEP),
+    raised = mix(RAISED_STEP),
+    key = mix(KEY_STEP),
+    keyOn = lerp(bg, accent, KEY_ON_TINT),
+    line = mix(LINE_STEP),
+    ink = ink,
+    code = neutral,
+    control = neutral,
+    muted = lerp(neutral, bg, MUTED_FADE),
+    accent = accent,
+    onAccent = readableOn(accent, Color.White),
+    ok = ok,
+    amber = amber,
+    danger = danger,
+    badge = mix(RAISED_STEP),
+    badgeInk = ok,
+    scrim = if (dark) DARK_SCRIM else LIGHT_SCRIM,
+  )
+}
+
+// The 16-color ANSI indexes the app reads its accent and state colors from.
+private const val ANSI_RED = 1
+private const val ANSI_GREEN = 2
+private const val ANSI_YELLOW = 3
+private const val ANSI_BLUE = 4
+private const val ANSI_BRIGHT = 15
+private const val ANSI_BRIGHT_BLACK = 8
+
+/** How far each surface sits from the background toward the text color. */
+private const val SURFACE_STEP = 0.05f
+private const val RAISED_STEP = 0.09f
+private const val KEY_STEP = 0.13f
+private const val LINE_STEP = 0.18f
+
+/** How much of the accent colors a chosen chip's fill. */
+private const val KEY_ON_TINT = 0.22f
+
+/** How far muted text fades from the theme's own text color toward its background. */
+private const val MUTED_FADE = 0.4f
+
+/** Below this brightness a background counts as dark. */
+private const val MID_LUMINANCE = 0.5f
+private val DARK_SCRIM = Color(0x99000000)
+private val LIGHT_SCRIM = Color(0x40000000)
+
 @Composable
-fun RexcTheme(settings: Settings, content: @Composable () -> Unit) {
+fun RexcTheme(
+  settings: Settings,
+  themes: List<TerminalTheme> = emptyList(),
+  /** The desktop client's own terminal colors, when the host has sent them. */
+  desktopTheme: TerminalTheme? = null,
+  content: @Composable () -> Unit,
+) {
   val systemDark = isSystemInDarkTheme()
+  // "Terminal colors" wears the theme picked for terminals; with none picked it wears the
+  // desktop's own palette, and only falls back to dark when the host has not sent one yet.
+  val picked = if (settings.theme == ThemeMode.TERMINAL_COLORS) {
+    (themes.firstOrNull { it.name == settings.terminalTheme } ?: desktopTheme)?.let(::terminalPalette)
+  } else {
+    null
+  }
   val dark = when (settings.theme) {
     ThemeMode.SYSTEM -> systemDark
-    ThemeMode.DARK, ThemeMode.TERMINAL -> true
+    ThemeMode.DARK, ThemeMode.TERMINAL, ThemeMode.TERMINAL_COLORS -> picked?.dark ?: true
     ThemeMode.LIGHT -> false
   }
   val context = LocalContext.current
   val dynamic = settings.dynamicColor && settings.theme != ThemeMode.TERMINAL &&
-    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    settings.theme != ThemeMode.TERMINAL_COLORS && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
   val palette = when {
+    picked != null -> picked
     settings.theme == ThemeMode.TERMINAL -> TerminalLook
     dynamic -> {
       val scheme = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
