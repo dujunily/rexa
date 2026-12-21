@@ -1,17 +1,130 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Rex's own app icon, centred at a size that survives the adaptive mask: the gradient
-     tile fills the layer and the glyph sits inside the 72dp safe circle. A bitmap can't be
-     a themed (monochrome) icon, so that layer is left out. -->
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item>
-        <bitmap
-            android:gravity="fill"
-            android:src="@drawable/ic_launcher_rex" />
-    </item>
-    <item
-        android:width="68dp"
-        android:height="68dp"
-        android:gravity="center">
-        <bitmap android:src="@drawable/ic_launcher_rex" />
-    </item>
-</layer-list>
+<!-- Rexa's mascot at work: the Rex family's spike-backed creature (official colors, white
+     through pink to violet), shades on (Velo's mischief), leaning over an open laptop whose
+     screen shows a terminal prompt in Rexa green — the phone at somebody else's desk.
+     Both layers sit inside the 66dp safe circle (centered 54,54 r=33) so the adaptive-icon
+     mask never crops the head; the preview without the mask is misleading, so keep the
+     head's bounding box within roughly x 30..78, y 14..62. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- the laptop, a dark shell opened toward the viewer; shrunk and dropped low so the
+         mascot leaning over it stays in the safe zone -->
+    <group
+        android:pivotX="54"
+        android:pivotY="62"
+        android:scaleX="0.85"
+        android:scaleY="0.85"
+        android:translateY="8">
+        <!-- the shell -->
+        <path
+            android:pathData="M33,34 L71,40 L76,70 L84,90 L24,90 L29,70 Z"
+            android:fillColor="#FF2E2349" />
+        <!-- its screen, inset and lit -->
+        <path
+            android:pathData="M36.6,38.4 L67.4,43.4 L71,67 L33,67 Z"
+            android:fillColor="#FF16102A" />
+        <!-- the prompt on it: a chevron and a block, Rexa green -->
+        <path
+            android:pathData="M41,47 L46.5,51.2 L41,55.4"
+            android:strokeColor="#FF7CE8B0"
+            android:strokeWidth="3"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M50.5,53.2 h6.6 a1.7,1.7 0 0 1 0,3.4 h-6.6 a1.7,1.7 0 0 1 0,-3.4 Z"
+            android:fillColor="#FF2FD07A" />
+        <path
+            android:pathData="M41,59.8 h11.4 a1.3,1.3 0 0 1 0,2.6 h-11.4 a1.3,1.3 0 0 1 0,-2.6 Z"
+            android:fillColor="#FFFFFFFF"
+            android:fillAlpha="0.5" />
+        <!-- the keyboard deck: key rows and the touchpad -->
+        <path
+            android:pathData="M29,70 L76,70 L84,90 L24,90 Z"
+            android:fillColor="#FF3A2E5C" />
+        <path android:pathData="M33.8,73.6 L70.6,73.6" android:strokeColor="#FF4F3F70" android:strokeWidth="1.5" android:strokeLineCap="round" />
+        <path android:pathData="M32.7,77.6 L69.7,77.6" android:strokeColor="#FF4F3F70" android:strokeWidth="1.5" android:strokeLineCap="round" />
+        <path android:pathData="M31.4,81.8 L68.6,81.8" android:strokeColor="#FF4F3F70" android:strokeWidth="1.5" android:strokeLineCap="round" />
+        <path android:pathData="M30.2,85.6 L67.6,85.6" android:strokeColor="#FF4F3F70" android:strokeWidth="1.5" android:strokeLineCap="round" />
+        <path
+            android:pathData="M43.5,83.4 h17.4 a2.3,2.3 0 0 1 0,4.6 h-17.4 a2.3,2.3 0 0 1 0,-4.6 Z"
+            android:fillColor="#FF4F3F70"
+            android:fillAlpha="0.9" />
+        <path android:pathData="M26.5,87.6 L77.5,87.6" android:strokeColor="#FF241A3E" android:strokeWidth="1.2" />
+    </group>
+    <!-- the mascot, chin up over the screen, centered above it for the circle mask -->
+    <group
+        android:pivotX="54"
+        android:pivotY="58"
+        android:rotation="-18"
+        android:scaleX="0.55"
+        android:scaleY="0.55"
+        android:translateY="-18">
+        <path android:pathData="M60,28 C74,28 86,39 86,54 C86,70 75,82 60,82 C50,82 41,77 37,71 C34,66 32,62 31,58 Q27,60 25,55 Q21,50 29,46 Q23,41 31,37 Q26,30 36,31 Q36,23 46,27 Q51,27 60,28 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="60"
+                    android:startY="27"
+                    android:endX="72"
+                    android:endY="82">
+                    <item android:offset="0" android:color="#FFFFFFFF" />
+                    <item android:offset="0.55" android:color="#FFFFE3E6" />
+                    <item android:offset="1" android:color="#FFEAADF9" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M60,28 C74,28 86,39 86,54 C86,70 75,82 60,82 C50,82 41,77 37,71 C34,66 32,62 31,58 Q27,60 25,55 Q21,50 29,46 Q23,41 31,37 Q26,30 36,31 Q36,23 46,27 Q51,27 60,28 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="radial"
+                    android:centerX="52"
+                    android:centerY="39"
+                    android:gradientRadius="44">
+                    <item android:offset="0" android:color="#F2FFFFFF" />
+                    <item android:offset="1" android:color="#00FFFFFF" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path
+            android:pathData="M55,43.2 Q66,41.4 78,43.6 L77.4,46.2 Q66,44.4 55,46.4 Z"
+            android:fillColor="#FF4A1F86" />
+        <group
+            android:pivotX="60"
+            android:pivotY="50"
+            android:rotation="-5">
+            <path
+                android:pathData="M58.6,44.6 h2.4 a5,5 0 0 1 5,5 v0.8 a5,5 0 0 1 -5,5 h-2.4 a5,5 0 0 1 -5,-5 v-0.8 a5,5 0 0 1 5,-5 Z"
+                android:fillColor="#FF2A1454" />
+            <path
+                android:pathData="M56.6,46.6 l3.6,-0.5"
+                android:strokeColor="#FFFFFFFF"
+                android:strokeWidth="1.5"
+                android:strokeLineCap="round"
+                android:strokeAlpha="0.8" />
+        </group>
+        <group
+            android:pivotX="73"
+            android:pivotY="49"
+            android:rotation="-5">
+            <path
+                android:pathData="M72.2,44.2 h1.4 a4.8,4.8 0 0 1 4.8,4.8 v0.6 a4.8,4.8 0 0 1 -4.8,4.8 h-1.4 a4.8,4.8 0 0 1 -4.8,-4.8 v-0.6 a4.8,4.8 0 0 1 4.8,-4.8 Z"
+                android:fillColor="#FF2A1454" />
+            <path
+                android:pathData="M70.2,46.2 l3.2,-0.45"
+                android:strokeColor="#FFFFFFFF"
+                android:strokeWidth="1.3"
+                android:strokeLineCap="round"
+                android:strokeAlpha="0.65" />
+        </group>
+        <path
+            android:pathData="M52,60.5 Q64,59.5 74,65.5 Q66,77 55,71.5 Q50.5,66 52,60.5 Z"
+            android:fillColor="#FF682981" />
+        <path
+            android:pathData="M57,70.5 Q64.5,68.5 70.5,67.2 Q67,73 61.5,73 Q58,73 57,70.5 Z"
+            android:fillColor="#FFF472B6" />
+    </group>
+</vector>

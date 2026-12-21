@@ -23,8 +23,10 @@ android {
 
   defaultConfig {
     // A suffix lets a debug build sit beside the released app, which it can't replace: the
-    // debug key differs. Empty by default, so release builds keep the real id.
-    applicationId = "dev.namnv.rexc" + providers.gradleProperty("rexc.appIdSuffix").getOrElse("")
+    // debug key differs. Empty by default, so release builds keep the real id. A build can
+    // also take the whole id (`-Prexc.applicationId=cn.example.app`), for an own distribution.
+    applicationId = providers.gradleProperty("rexc.applicationId")
+      .getOrElse("dev.namnv.rexc" + providers.gradleProperty("rexc.appIdSuffix").getOrElse(""))
     minSdk = 28
     targetSdk = 36
     versionCode = providers.gradleProperty("rexc.versionCode").map(String::toInt).getOrElse(1)
@@ -141,7 +143,13 @@ dependencies {
   implementation(libs.dagger.hilt.android)
   ksp(libs.dagger.hilt.compiler)
   implementation(libs.timber)
-  implementation(libs.play.services.code.scanner)
+  // The in-app scanner is bundled on-device: the Play Services scanner needs GMS, which a
+  // phone without Google services (the usual case on a Chinese ROM) does not have.
+  implementation(libs.mlkit.barcode)
+  implementation(libs.camerax.core)
+  implementation(libs.camerax.camera2)
+  implementation(libs.camerax.lifecycle)
+  implementation(libs.camerax.view)
   implementation(libs.androidx.profileinstaller)
   implementation(libs.aboutlibraries.core)
   baselineProfile(project(":baselineprofile"))

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The tile behind the mascot: the official Rex colors as one diagonal rainbow — amber at
+     the top right, orange through the middle, magenta, violet, and blue-violet at the lower
+     left — with a soft light in the upper left corner. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M0,0 h108 v108 h-108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="108"
+                android:startY="0"
+                android:endX="0"
+                android:endY="108">
+                <item android:offset="0" android:color="#FFFFC21A" />
+                <item android:offset="0.3" android:color="#FFFF7A1A" />
+                <item android:offset="0.55" android:color="#FFE862B8" />
+                <item android:offset="0.78" android:color="#FF9F7BFF" />
+                <item android:offset="1" android:color="#FF79A6FF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M0,0 h108 v108 h-108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="19"
+                android:centerY="13"
+                android:gradientRadius="81">
+                <item android:offset="0" android:color="#8CFFD9F2" />
+                <item android:offset="1" android:color="#00FFFFFF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

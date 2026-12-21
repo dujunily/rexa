@@ -26,7 +26,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -84,8 +83,8 @@ internal fun HostEditorSheet(editor: HostEditor, themes: ImmutableList<TerminalT
 /** The address, typed or scanned from the QR code that `rexc qr` prints on the desktop. */
 @Composable
 private fun AddressField(editor: HostEditor, onEvent: (HomeUiEvent) -> Unit) {
-  val context = LocalContext.current
   var scanError by remember { mutableStateOf<String?>(null) }
+  var scanning by remember { mutableStateOf(false) }
   val error = editor.error ?: scanError
   OutlinedTextField(
     value = editor.address,
@@ -103,17 +102,20 @@ private fun AddressField(editor: HostEditor, onEvent: (HomeUiEvent) -> Unit) {
       capitalization = KeyboardCapitalization.None,
     ),
     trailingIcon = {
-      IconButton(onClick = {
-        scanHostQr(
-          context,
-          onResult = { qr ->
-            scanError = null
-            onEvent(HomeUiEvent.EditorChanged(qr.name.ifEmpty { editor.name }, qr.address, editor.backgroundAlerts))
-          },
-          onError = { scanError = it },
-        )
-      }) { Icon(Icons.Default.QrCodeScanner, contentDescription = "Scan QR code", tint = Colors.accent) }
+      IconButton(onClick = { scanning = true }) {
+        Icon(Icons.Default.QrCodeScanner, contentDescription = "Scan QR code", tint = Colors.accent)
+      }
     },
     modifier = Modifier.fillMaxWidth(),
   )
+  if (scanning) {
+    QrScanDialog(
+      onResult = { qr ->
+        scanning = false
+        scanError = null
+        onEvent(HomeUiEvent.EditorChanged(qr.name.ifEmpty { editor.name }, qr.address, editor.backgroundAlerts))
+      },
+      onDismiss = { scanning = false },
+    )
+  }
 }
