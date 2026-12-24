@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -78,6 +79,10 @@ class Tailnet @Inject constructor(
 
   private var pollJob: Job? = null
 
+  /** When the current node start was asked for: what the up-time and stuck-restart checks read. */
+  @Volatile
+  private var startedAt: Long = 0L
+
   init {
     // The engine dials the library by name, so it is loaded before the node's first dial.
     runCatching { System.loadLibrary("tailscale") }
@@ -105,6 +110,7 @@ class Tailnet @Inject constructor(
     val dir = File(context.filesDir, "tailnet").apply { mkdirs() }
     val hostname = hostname()
     publish(TailnetState.Starting)
+    startedAt = System.currentTimeMillis()
     scope.launch {
       try {
         // A restart is how the settings' control server change takes effect too.
@@ -112,7 +118,12 @@ class Tailnet @Inject constructor(
         repo.tailnetStart(dir.absolutePath, hostname, prefs.getString(CONTROL_URL, "").orEmpty())
       } catch (e: RexcException) {
         Timber.w(e, "tailnet start")
+        // Failing to start is usually the moment of a network switch (the control plane is not
+        // reachable yet). One failure used to leave the node down until the next network change,
+        // which is what a phone on a flaky link saw as "it never comes back"; retry shortly.
         publish(TailnetState.Error(e.message ?: "The node did not start."))
+        delay(START_RETRY_MS)
+        if (_enabled.value) start()
         return@launch
       }
       poll()
@@ -145,10 +156,12 @@ class Tailnet @Inject constructor(
     if (_enabled.value) start()
   }
 
-  /** Reads the node's status until it is stopped; a fresh read answers every second or so. */
+  /** Reads the node's status until it is stopped; a fresh read answers twice a second at first. */
   private fun poll() {
     pollJob?.cancel()
     pollJob = scope.launch {
+      var previous: TailnetState? = null
+      var retried = false
       while (true) {
         val next = try {
           readStatus()
@@ -157,6 +170,26 @@ class Tailnet @Inject constructor(
           TailnetState.Error(e.message ?: "The node's status is unreadable.")
         }
         publish(next)
+        // The node only now carries traffic: hosts that failed to dial while it was restarting
+        // get one reconnect right away instead of waiting out the engine's backoff.
+        if (next is TailnetState.Running && previous !is TailnetState.Running) {
+          Timber.i("tailnet: up %d ms after start", System.currentTimeMillis() - startedAt)
+          repo.tailnetReady()
+          retried = false
+        }
+        // A node that was switched to a network it cannot reach (the control plane is still
+        // unreachable right after a change) can sit in Starting indefinitely: its reconnect
+        // loops do not give up and nothing tells the app. Past the deadline the node is
+        // restarted once, which re-resolves the control server on the new network.
+        val stuck = next !is TailnetState.Running && next !is TailnetState.Off && !retried &&
+          System.currentTimeMillis() - startedAt > STUCK_RESTART_MS
+        if (stuck) {
+          Timber.i("tailnet: still not up after %d ms, restarting the node", System.currentTimeMillis() - startedAt)
+          retried = true
+          start()
+          return@launch
+        }
+        previous = next
         delay(if (next is TailnetState.Running) RUNNING_POLL_MS else STARTING_POLL_MS)
       }
     }
@@ -179,6 +212,7 @@ class Tailnet @Inject constructor(
         val self = root["Self"]?.jsonObject
         val name = self?.get("DNSName")?.jsonPrimitive?.contentOrNull?.trimEnd('.') ?: hostname()
         val ips = self?.get("TailscaleIPs")?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty()
+        if (_state.value !is TailnetState.Running) logPaths(root)
         TailnetState.Running(name, ips)
       }
       backend == "NeedsLogin" -> {
@@ -195,12 +229,33 @@ class Tailnet @Inject constructor(
   private fun hostname(): String =
     "rexa-" + Build.MODEL.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(HOSTNAME_MAX).ifBlank { "phone" }
 
+  /**
+   * One line per peer: the direct address when the path is direct, the DERP region when it is
+   * relayed. A relayed path is what makes a cellular session open slowly, so the log says
+   * which one the node got without anyone reading the full status.
+   */
+  private fun logPaths(root: JsonObject) {
+    val peers = root["Peer"]?.jsonObject ?: return
+    val paths = peers.values.mapNotNull { entry ->
+      val peer = entry.jsonObject
+      val name = peer["HostName"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+      val direct = peer["CurAddr"]?.jsonPrimitive?.contentOrNull.orEmpty()
+      val relay = peer["Relay"]?.jsonPrimitive?.contentOrNull.orEmpty()
+      "$name=${if (direct.isNotEmpty()) "direct $direct" else "relay ${relay.ifEmpty { "?" }}"}"
+    }
+    Timber.i("tailnet: paths %s", paths.joinToString())
+  }
+
   private companion object {
     const val PREFS = "tailnet"
     const val ENABLED = "enabled"
     const val CONTROL_URL = "control_url"
-    const val STARTING_POLL_MS = 1_000L
+    const val STARTING_POLL_MS = 500L
     const val RUNNING_POLL_MS = 5_000L
+    /** A node that fails to start is retried this soon (a network switch is usually the cause). */
+    const val START_RETRY_MS = 3_000L
+    /** A node not up this long after its start is restarted once; see poll(). */
+    const val STUCK_RESTART_MS = 25_000L
     const val HOSTNAME_MAX = 32
   }
 }

@@ -123,13 +123,18 @@ mod imp {
         // The Go library reads these at every start, through the copy of the environment it
         // took when it loaded. The log state directory is required: without one, logpolicy
         // finds no directory in an app sandbox and panics ("no safe place found to store log
-        // state"). No network map from the disk: with one the node says Running before it has
-        // spoken to the tailnet, every peer missing or stale, and a dial falls out to the
-        // system network. No logs go to Tailscale.
+        // state"). No logs go to Tailscale.
+        //
+        // The netmap cache is on (the library's default): after a network switch its control
+        // plane sits overseas, and a start that must hear from it before it can dial costs
+        // many seconds on a relayed link. From the disk the node has the peer list and the
+        // DERP map at once, so a dial goes out while the control plane is still being reached.
+        // The cache can name a peer that moved; a dial to it fails and the engine retries,
+        // which is the same outcome as waiting — just sooner.
         for (key, value) in [
             ("TS_LOGS_DIR", dir.to_str().unwrap_or_default()),
             ("TS_NO_LOGS_NO_SUPPORT", "true"),
-            ("TS_USE_CACHED_NETMAP", "false"),
+            ("TS_USE_CACHED_NETMAP", "true"),
         ] {
             let key = c(key)?;
             let value = c(value)?;
@@ -191,17 +196,50 @@ mod imp {
         text
     }
 
+    /// Whether the node is on the tailnet right now (libtailscale's own backend state).
+    fn running(lib: &Lib, sd: Ts) -> bool {
+        let mut out: *mut c_char = std::ptr::null_mut();
+        let rc = unsafe { (lib.status_json)(sd, &mut out) };
+        if rc != 0 || out.is_null() {
+            return false;
+        }
+        let text = unsafe { CStr::from_ptr(out) }.to_string_lossy().into_owned();
+        unsafe { libc::free(out as *mut c_void) };
+        let state = serde_json::from_str::<serde_json::Value>(&text)
+            .ok()
+            .and_then(|v| v.get("BackendState").and_then(|s| s.as_str()).map(str::to_owned));
+        state.is_some_and(|s| s == "Running")
+    }
+
     /// Dials `host:port` through the node; `None` when no node runs.
     pub fn dial(host: &str, port: u16) -> Option<io::Result<TcpStream>> {
         let lib = lib()?;
-        let node = NODE.lock().ok()?;
-        let sd = (*node)?;
+        // The handle is all the call needs, and the lock is released before it: the C call
+        // can block for the whole DIAL_TIMEOUT_MS wait for the node to be Running, and
+        // holding the lock across it would stall every other dial (opening a session dials
+        // twice), the status poll, and the node's own stop/start after a network change.
+        let sd = (*NODE.lock().ok()?)?;
+        // A node that is still starting (or reconnecting after a network switch) would make
+        // the C call block for the whole DIAL_TIMEOUT_MS and then fail — ten seconds per
+        // attempt, retried with backoff, which is what a phone saw as "it never comes back".
+        // Failing at once lets the engine retry in a second or two, and the app's status poll
+        // kicks it the moment the node reaches Running.
+        if !running(lib, sd) {
+            return Some(Err(io::Error::other("the node is not on the tailnet yet")));
+        }
         let addr = c(&format!("{}:{}", host.trim_matches(['[', ']']), port)).ok()?;
+        let started = std::time::Instant::now();
         let mut fd: c_int = -1;
         let rc = unsafe { (lib.dial_timeout)(sd, addr.as_ptr(), DIAL_TIMEOUT_MS, &mut fd) };
+        let took = started.elapsed();
         if rc != 0 || fd < 0 {
-            return Some(Err(io::Error::other(errmsg(lib, sd))));
+            let msg = errmsg(lib, sd);
+            tracing::debug!("tailnet: dial {host}:{port} failed after {took:?}: {msg}");
+            return Some(Err(io::Error::other(msg)));
         }
+        // The time a dial takes is the relay-or-direct answer: single-digit milliseconds on a
+        // direct path, hundreds over a DERP relay.
+        tracing::debug!("tailnet: dial {host}:{port} took {took:?}");
         // libtailscale hands back one end of a socketpair bridged to its netstack: a plain
         // stream, but with no TCP options of its own to set.
         let stream = unsafe { TcpStream::from_raw_fd(fd) };

@@ -15,10 +15,13 @@
 //! come from the transcript's own record uuids, so a replay updates items instead of
 //! duplicating them.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use parking_lot::Mutex;
 use rexc_client::{Control, DataEvent, DataStream};
 use rexc_proto::chat::Lines;
@@ -121,6 +124,22 @@ for f in "$h"/.claude/projects/*/"$sid".jsonl; do
   if [ -z "$t" ] || [ "$f" -nt "$t" ]; then t=$f; fi
 done
 if [ -z "$t" ]; then printf 'rexc-pane-fail:no-transcript\r\n'; exec sleep 300; fi
+# A session can continue in a new one (a parked job, or a long conversation moved on): its
+# transcript ends with a "continued-in" record and the new session's transcript carries the
+# whole history over. Following the chain keeps the conversation whole past that point; the
+# sessions record still names the original id, so this is the only place that sees it.
+n=0
+while [ "$n" -lt 8 ]; do
+  nx=$(tail -c 20000 "$t" | LC_ALL=C grep -ao '"continuedInSessionId":"[^"]*"' | tail -1 | LC_ALL=C sed 's/.*continuedInSessionId":"//; s/"$//')
+  [ -z "$nx" ] && break
+  nt=
+  for f in "$h"/.claude/projects/*/"$nx".jsonl; do
+    [ -f "$f" ] || continue
+    if [ -z "$nt" ] || [ "$f" -nt "$nt" ]; then nt=$f; fi
+  done
+  [ -z "$nt" ] && break
+  sid=$nx; t=$nt; n=$((n+1))
+done
 compact() {
 python3 - "$1" "$2" "$3" "$4" <<'PY'
 import json, os, re, sys, time
@@ -908,7 +927,7 @@ pub struct PaneChat {
 
 impl PaneChat {
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn spawn(id: String, host: Arc<HostHandle>, session_id: &str, block_id: &str, reader_block_id: &str, cwd: &str, compact: bool, ticket: String, notifier: Notifier, handle: &tokio::runtime::Handle) -> Arc<Self> {
+    pub(crate) fn spawn(id: String, host: Arc<HostHandle>, session_id: &str, block_id: &str, reader_block_id: &str, cwd: &str, compact: bool, ticket: String, ws: rexc_client::endpoint::Ws, notifier: Notifier, handle: &tokio::runtime::Handle) -> Arc<Self> {
         let (stop, stopped) = mpsc::unbounded_channel();
         let chat = Arc::new(Self {
             id,
@@ -923,7 +942,7 @@ impl PaneChat {
             viewing: AtomicBool::new(true),
             watching: AtomicBool::new(false),
         });
-        handle.spawn(run(chat.clone(), ticket, stopped));
+        handle.spawn(run(chat.clone(), ticket, Some(ws), stopped));
         chat
     }
 
@@ -1239,8 +1258,10 @@ fn trim_items(items: &mut Vec<ChatItem>, dropped: &mut Vec<String>) {
 }
 
 /// Finds the pane's transcript and opens a reader block for it, returning the block, its first
-/// data ticket, the pane's directory, and whether the reader compacts on the host.
-pub(crate) async fn open(host: &HostHandle, session_id: &str, block_id: &str) -> Result<(String, String, String, bool)> {
+/// data ticket, the pane's directory, whether the reader compacts on the host, and the reader's
+/// data WebSocket already up — its hello carries the ticket, so the handshake does not wait for
+/// it, and opening a pane on a relayed link saves one of its round trips.
+pub(crate) async fn open(host: &HostHandle, session_id: &str, block_id: &str) -> Result<(String, String, String, bool, rexc_client::endpoint::Ws)> {
     let control = wait_for_control(host, OPEN_TIMEOUT).await?;
     // The data connection needs an explicit attach; the host attaches every session when it
     // connects, but one made since then may be missing. The attach and the process read do
@@ -1256,8 +1277,17 @@ pub(crate) async fn open(host: &HostHandle, session_id: &str, block_id: &str) ->
         return Err(EngineError::NotAnAgent);
     }
     let cwd = v["foreground"]["cwd"].as_str().unwrap_or_default().to_string();
+    // The Unix reader is a POSIX shell script; a Windows host has no /bin/sh, so there it is
+    // the Node reader instead (Claude Code runs under Node on Windows, so node is on PATH).
+    let home = v["home"].as_str().unwrap_or_default();
+    let command = if is_windows_path(home) || is_windows_path(&cwd) {
+        let reader = install_windows_reader(&control, session_id, home).await?;
+        tracing::info!("pane chat open {session_id}/{block_id}: Windows reader at {reader}");
+        json!(["node", reader, "rexc-pane", pid.to_string(), REPLAY_BYTES.to_string()])
+    } else {
+        json!(["/bin/sh", "-c", READER, "rexc-pane", pid.to_string(), REPLAY_BYTES.to_string()])
+    };
     tracing::info!("pane chat open {session_id}/{block_id}");
-    let command = json!(["/bin/sh", "-c", READER, "rexc-pane", pid.to_string(), REPLAY_BYTES.to_string()]);
     let payload = json!({
         "session_id": session_id,
         "flavor": SHELL_FLAVOR,
@@ -1266,15 +1296,17 @@ pub(crate) async fn open(host: &HostHandle, session_id: &str, block_id: &str) ->
     });
     let v = control.call("session.new_block", payload).await?;
     let reader_block_id = v["block_id"].as_str().filter(|b| !b.is_empty()).ok_or_else(|| EngineError::Chat("the server opened no block for the pane reader".into()))?.to_owned();
-    // The header says whether the reader compacts its replay; the ticket opens its data
-    // stream. Neither waits on the other, so both go out together: one round trip instead of
-    // two on the way to the first message.
+    // The header says whether the reader compacts its replay, the ticket opens its data
+    // stream, and the stream's handshake needs neither — all three go out together, one round
+    // trip each way instead of three in a row on the way to the first message.
+    let endpoint = host.endpoint()?;
     let header = wait_for_header(&control, session_id, &reader_block_id);
     let ticket = async { crate::chat::ticket_of(&control, session_id, &reader_block_id).await.map_err(EngineError::from) };
+    let ws = async { rexc_client::data::open_ws(&endpoint).await.map_err(EngineError::from) };
     // A reader nobody connects to would idle until its watchdog ends it: on failure it is
     // closed before the error goes back.
-    match tokio::try_join!(header, ticket) {
-        Ok((compact, ticket)) => Ok((reader_block_id, ticket, cwd, compact)),
+    match tokio::try_join!(header, ticket, ws) {
+        Ok((compact, ticket, ws)) => Ok((reader_block_id, ticket, cwd, compact, ws)),
         Err(e) => {
             close_reader(&control, session_id, &reader_block_id).await;
             Err(e)
@@ -1293,7 +1325,7 @@ async fn wait_for_header(control: &Control, session_id: &str, block_id: &str) ->
             Some(Err(code)) => {
                 return Err(match code.as_str() {
                     "no-session" | "no-session-id" => EngineError::NotAnAgent,
-                    "no-transcript" => EngineError::Chat("this session has no saved conversation yet".into()),
+                    "no-transcript" => EngineError::NoTranscript,
                     other => EngineError::Chat(format!("the pane reader could not read the conversation ({other})")),
                 });
             }
@@ -1304,6 +1336,13 @@ async fn wait_for_header(control: &Control, session_id: &str, block_id: &str) ->
         }
         tokio::time::sleep(POLL_EVERY).await;
     }
+}
+
+/// Whether a path from the host looks like a Windows one (`C:\…`, `C:/…`, or anything with a
+/// backslash).
+fn is_windows_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    path.contains('\\') || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
 }
 
 /// What the reader's first lines say: `Ok(compact)` once the transcript is found — compact being
@@ -1330,6 +1369,146 @@ async fn close_reader(control: &Control, session_id: &str, block_id: &str) {
     if let Err(e) = control.call("block.close", json!({"session_id": session_id, "block_id": block_id})).await {
         tracing::debug!("closing pane reader {block_id}: {e}");
     }
+}
+
+/// The Windows reader, in Node: the whole compactor of [`READER`] as one script (see the
+/// file's own header). Windows has no /bin/sh and usually no python3, but Claude Code runs
+/// under Node there, so node is on PATH wherever a pane has an agent in it.
+const WIN_READER: &str = include_str!("../../../native/windows/reader.js");
+/// Where the reader lives on a Windows host, below its home directory.
+const WIN_READER_DIR: &str = r".local\share\rexc";
+const WIN_READER_JS: &str = "reader.js";
+const WIN_READER_B64: &str = "reader.b64";
+/// The install block's last line; its presence means the file arrived whole and decoded.
+const WIN_READER_DONE: &str = "rexc-win-done";
+/// Bumped when the reader changes: the first line of the installed file carries it, so a
+/// probe can tell this build from an older one.
+const WIN_READER_TOKEN: &str = "rexc-reader-build: 1";
+/// The probe's two answers.
+const WIN_HAVE: &str = "rexc-have";
+const WIN_MISSING: &str = "rexc-missing";
+/// How long the probe block may take to answer.
+const WIN_PROBE_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long the install may take, the base64 arriving through the terminal included.
+const WIN_INSTALL_TIMEOUT: Duration = Duration::from_secs(90);
+/// How long the install block's screen is left between reads.
+const WIN_POLL_EVERY: Duration = Duration::from_millis(200);
+
+/// Homes already installed during this run: each host pays the upload once.
+static WIN_INSTALLED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+/// Whether the reader (this build) is already on the host: one typed line into a bare cmd.exe
+/// answers with a word, and the whole upload is skipped when it does.
+async fn windows_reader_present(control: &Control, session_id: &str, js: &str) -> Result<bool> {
+    let line = format!(
+        r#"if exist "{js}" (findstr /c:"{WIN_READER_TOKEN}" "{js}" >nul && echo {WIN_HAVE} || echo {WIN_MISSING}) else (echo {WIN_MISSING})"#
+    );
+    let payload = json!({
+        "session_id": session_id,
+        "flavor": SHELL_FLAVOR,
+        "label": "rexc pane reader probe",
+        "options": {"shell": "none", "command": ["cmd.exe"], "login": false},
+    });
+    let v = control.call("session.new_block", payload).await?;
+    let block_id = v["block_id"]
+        .as_str()
+        .filter(|b| !b.is_empty())
+        .ok_or_else(|| EngineError::Chat("the server opened no block for the Windows reader probe".into()))?
+        .to_owned();
+    let probe = async {
+        control.call_block(session_id, &block_id, "write", json!({"data": format!("{line}\r")})).await?;
+        let start = tokio::time::Instant::now();
+        loop {
+            let v = control.call_block(session_id, &block_id, "format", json!({"format": "text", "trim": true})).await?;
+            // The terminal echoes the typed line, and that echo carries both words: only a
+            // line of its own is the answer.
+            let screen = v["content"].as_str().unwrap_or_default();
+            let answer = screen.lines().map(str::trim).find(|l| *l == WIN_HAVE || *l == WIN_MISSING);
+            match answer {
+                Some(WIN_HAVE) => return Ok(true),
+                Some(_) => return Ok(false),
+                None => {}
+            }
+            if start.elapsed() >= WIN_PROBE_TIMEOUT {
+                return Err(EngineError::Chat("the Windows reader check did not answer".into()));
+            }
+            tokio::time::sleep(WIN_POLL_EVERY).await;
+        }
+    }
+    .await;
+    close_reader(control, session_id, &block_id).await;
+    probe
+}
+
+/// Puts the Node reader on a Windows host (once per run) and returns its path. It rides the
+/// terminal: a detached block runs `more` into a .b64 file, the base64 is typed in, Ctrl+Z
+/// ends the input, and certutil decodes it to the script — the one file-transfer route the
+/// server offers without a shell.
+///
+/// The upload costs several round trips, and the file it leaves on disk outlives the app: a
+/// probe tells whether the same build is already there, and only a missing or older one is
+/// uploaded again.
+async fn install_windows_reader(control: &Control, session_id: &str, home: &str) -> Result<String> {
+    let js = format!(r"{home}\{WIN_READER_DIR}\{WIN_READER_JS}");
+    if WIN_INSTALLED.lock().get_or_insert_with(HashSet::new).contains(home) {
+        return Ok(js);
+    }
+    if windows_reader_present(control, session_id, &js).await? {
+        tracing::info!("pane chat: Windows reader already at {js}");
+        WIN_INSTALLED.lock().get_or_insert_with(HashSet::new).insert(home.to_string());
+        return Ok(js);
+    }
+    let dir = format!(r"{home}\{WIN_READER_DIR}");
+    let b64 = format!(r"{home}\{WIN_READER_DIR}\{WIN_READER_B64}");
+    // A bare cmd.exe reads its commands from the console, which avoids quoting a script full
+    // of paths and `&` through a command line: the line below is typed like a person would.
+    let script = format!(r#"(if not exist "{dir}" mkdir "{dir}") & more > "{b64}" & certutil -f -decode "{b64}" "{js}" & echo {WIN_READER_DONE}"#);
+    let payload = json!({
+        "session_id": session_id,
+        "flavor": SHELL_FLAVOR,
+        "label": "rexc pane reader setup",
+        "options": {"shell": "none", "command": ["cmd.exe"], "login": false},
+    });
+    let v = control.call("session.new_block", payload).await?;
+    let block_id = v["block_id"]
+        .as_str()
+        .filter(|b| !b.is_empty())
+        .ok_or_else(|| EngineError::Chat("the server opened no block for the Windows reader setup".into()))?
+        .to_owned();
+    let install = async {
+        // The command line first: cmd runs it, and `more` then takes over stdin.
+        control.call_block(session_id, &block_id, "write", json!({"data": format!("{script}\r")})).await?;
+        // The token line marks the build, so the next app run's probe can skip this upload.
+        let encoded = STANDARD.encode(format!("// {WIN_READER_TOKEN}\n{WIN_READER}").as_bytes());
+        // The console hands over one line at a time and refuses much more than 8K of each.
+        for chunk in encoded.as_bytes().chunks(4000) {
+            let mut line = String::from_utf8_lossy(chunk).into_owned();
+            line.push_str("\r\n");
+            control.call_block(session_id, &block_id, "write", json!({"data": line})).await?;
+        }
+        // Ctrl+Z ends more's input; the Enter after it hands the key to the console.
+        control.call_block(session_id, &block_id, "write", json!({"data": "\u{1a}\r"})).await?;
+        let start = tokio::time::Instant::now();
+        loop {
+            let v = control.call_block(session_id, &block_id, "format", json!({"format": "text", "trim": true})).await?;
+            // The echo of the typed command carries the marker too; only the marker as a line
+            // of its own is the decode finishing.
+            let screen = v["content"].as_str().unwrap_or_default();
+            if screen.lines().any(|l| l.trim() == WIN_READER_DONE) {
+                return Ok(());
+            }
+            if start.elapsed() >= WIN_INSTALL_TIMEOUT {
+                return Err(EngineError::Chat("the Windows reader did not install on the host".into()));
+            }
+            tokio::time::sleep(WIN_POLL_EVERY).await;
+        }
+    }
+    .await;
+    close_reader(control, session_id, &block_id).await;
+    install?;
+    WIN_INSTALLED.lock().get_or_insert_with(HashSet::new).insert(home.to_string());
+    tracing::info!("pane chat: Windows reader installed at {js}");
+    Ok(js)
 }
 
 /// How long after the text and its Enter the queue settles before the send-now key follows.
@@ -1410,7 +1589,7 @@ enum Flow {
     End,
 }
 
-async fn run(pane: Arc<PaneChat>, first_ticket: String, mut stopped: mpsc::UnboundedReceiver<()>) {
+async fn run(pane: Arc<PaneChat>, first_ticket: String, mut first_ws: Option<rexc_client::endpoint::Ws>, mut stopped: mpsc::UnboundedReceiver<()>) {
     let endpoint = match pane.host.endpoint() {
         Ok(e) => e,
         Err(e) => {
@@ -1429,7 +1608,12 @@ async fn run(pane: Arc<PaneChat>, first_ticket: String, mut stopped: mpsc::Unbou
             lines.reset();
             match &stream {
                 Some((s, _)) => s.restart(fresh),
-                None => stream = Some(DataStream::open(endpoint.clone(), fresh)),
+                None => {
+                    stream = Some(match first_ws.take() {
+                        Some(ws) => DataStream::open_with_ws(endpoint.clone(), fresh, ws),
+                        None => DataStream::open(endpoint.clone(), fresh),
+                    });
+                }
             }
         }
         let Some((_, events)) = stream.as_mut() else { return };
@@ -2396,6 +2580,19 @@ mod tests {
 
     fn kinds(items: &[ChatItem]) -> Vec<&str> {
         items.iter().map(|i| i.kind.as_str()).collect()
+    }
+
+    #[test]
+    fn windows_paths_are_told_apart() {
+        // The reader is a POSIX shell script; a Windows pane must not be handed one.
+        assert!(is_windows_path(r"C:\Users\dujun"));
+        assert!(is_windows_path(r"C:\Users\dujun\AppData\Roaming\npm"));
+        assert!(is_windows_path("C:/Users/dujun"));
+        assert!(!is_windows_path("/Users/jundu"));
+        assert!(!is_windows_path("/home/dujun"));
+        assert!(!is_windows_path(""));
+        // A bare drive letter with no colon is a POSIX name, not a drive.
+        assert!(!is_windows_path("c/Users/dujun"));
     }
 
     #[test]

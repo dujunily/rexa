@@ -22,6 +22,9 @@ pub enum RexcError {
     NoPaneChat,
     /// The pane has no foreground program with a Claude Code session behind it.
     NotAnAgent,
+    /// The pane's agent is up but has written nothing yet: there is no transcript to follow
+    /// until the first message is sent.
+    NoTranscript,
     Offline,
     /// A reply's prompt is gone (answered, changed, or the program moved on); nothing was typed.
     NotWaiting,
@@ -37,6 +40,7 @@ impl std::fmt::Display for RexcError {
             Self::NoChat => f.write_str("no such chat"),
             Self::NoPaneChat => f.write_str("no such pane chat"),
             Self::NotAnAgent => f.write_str(&core::EngineError::NotAnAgent.to_string()),
+            Self::NoTranscript => f.write_str(&core::EngineError::NoTranscript.to_string()),
             Self::Offline => f.write_str("host is not connected"),
             Self::NotWaiting => f.write_str(&core::EngineError::NotWaiting.to_string()),
             Self::Client(d) | Self::Io(d) => f.write_str(d),
@@ -54,6 +58,7 @@ impl From<core::EngineError> for RexcError {
             core::EngineError::NoChat => Self::NoChat,
             core::EngineError::NoPaneChat => Self::NoPaneChat,
             core::EngineError::NotAnAgent => Self::NotAnAgent,
+            core::EngineError::NoTranscript => Self::NoTranscript,
             core::EngineError::Offline => Self::Offline,
             core::EngineError::NotWaiting => Self::NotWaiting,
             core::EngineError::Client(c) => Self::Client(c.to_string()),

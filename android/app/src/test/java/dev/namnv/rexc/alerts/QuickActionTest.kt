@@ -9,7 +9,7 @@ class QuickActionTest {
   @Test
   fun permission_prompts_get_yes_no_and_a_raw_escape() {
     val actions = quickActionsFor(AlertKind.Blocked("permission", "Allow Bash?"))
-    assertEquals(listOf("Yes", "No", "Esc"), actions.map { it.label })
+    assertEquals(listOf("允许", "拒绝", "Esc"), actions.map { it.label })
     assertEquals(listOf("y", "n", "\u001b"), actions.map { it.text })
     assertEquals(listOf(QuickAction.Esc), actions.filter { it.raw })
   }

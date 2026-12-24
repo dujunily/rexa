@@ -192,7 +192,7 @@ fun PaneChatScreen(
         },
         onLoadOlder = onLoadOlder,
         jump = TimelineJump(jumpTarget) { jumpTarget = null },
-      ) { EmptyPaneChat(opening = model.opening) }
+      ) { EmptyPaneChat(opening = model.opening, pending = model.pending) }
       // Nothing could be parsed as a dialog, but the pane is waiting on one: the generic keys
       // are still worth offering rather than a screen that looks idle.
       if (prompt.view == null && status?.state == ProgramState.BLOCKED) {
@@ -592,9 +592,10 @@ private fun OlderRow(loading: Boolean) {
   }
 }
 
-/** Before the reader has anything: opening it on the host, or waiting for its first messages. */
+/** Before the reader has anything: opening it on the host, a fresh agent awaiting its first
+ *  message, or waiting for its first messages to arrive. */
 @Composable
-private fun EmptyPaneChat(opening: Boolean) {
+private fun EmptyPaneChat(opening: Boolean, pending: Boolean) {
   Column(
     modifier = Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.xl),
     horizontalAlignment = Alignment.CenterHorizontally,
@@ -606,12 +607,13 @@ private fun EmptyPaneChat(opening: Boolean) {
         color = Colors.muted,
       )
     }
-    val text =
-      if (opening) {
-        "Opening the pane's conversation…"
-      } else {
-        "Following the pane. Its conversation shows up here as it happens."
-      }
+    val text = when {
+      opening -> "Opening the pane's conversation…"
+      // The agent is running but has taken no message yet; the transcript starts with the
+      // first one, and the message typed here goes straight into the pane.
+      pending -> "A fresh agent, waiting for its first message. Say something below."
+      else -> "Following the pane. Its conversation shows up here as it happens."
+    }
     Text(
       text,
       color = Colors.muted,

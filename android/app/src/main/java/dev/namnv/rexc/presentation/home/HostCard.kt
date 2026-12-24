@@ -9,8 +9,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -70,6 +72,9 @@ import uniffi.rexc_ffi.ProgramState
 private const val COLLAPSED_CHEVRON_DEGREES = -90f
 private val badgeSize = 28.dp
 private val BUSY_SIZE = 16.dp
+
+/** The "+" keeps the 48 dp touch target a button has, now that it is not an IconButton. */
+private val NEW_TOUCH_TARGET = 48.dp
 
 /**
  * One server's header: the name, how it is doing, the new-something entry and the menu. A tap
@@ -133,28 +138,35 @@ internal fun HostHeader(
 }
 
 /**
- * The card's own "new something" entry, where the header can always reach it. Both calls make
- * something on the desktop, so each says what it makes: a session is a fresh terminal, a
- * conversation is a new agent in a window of its own — neither takes over an open pane.
+ * The card's own "new something" entry, where the header can always reach it. A tap starts what
+ * a phone is almost always opened for: a Claude Code conversation in a window of its own. A bare
+ * shell is the rare case, so it sits behind a long press, the way the card's other rare actions
+ * do. Neither takes over an open pane.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun NewEntry(host: HostUi, busy: Boolean, onEvent: (HomeUiEvent) -> Unit) {
   var menu by remember { mutableStateOf(false) }
-  val pick = { event: HomeUiEvent ->
-    menu = false
-    onEvent(event)
-  }
   Box {
-    IconButton(onClick = { menu = true }, enabled = !busy) {
+    Box(
+      Modifier.size(NEW_TOUCH_TARGET).clip(CircleShape).combinedClickable(
+        enabled = !busy,
+        onClick = { onEvent(HomeUiEvent.NewChat(host.id)) },
+        onLongClick = { menu = true },
+      ),
+      contentAlignment = Alignment.Center,
+    ) {
       if (busy) {
         CircularProgressIndicator(Modifier.size(BUSY_SIZE), strokeWidth = 2.dp, color = Colors.accent)
       } else {
-        Icon(Icons.Default.Add, contentDescription = "New session or conversation", tint = Colors.accent)
+        Icon(Icons.Default.Add, contentDescription = "Start a Claude conversation", tint = Colors.accent)
       }
     }
     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-      NewEntryItem("New session", "A fresh terminal on the desktop") { pick(HomeUiEvent.NewSession(host.id)) }
-      NewEntryItem("New conversation", "A new Claude chat in its own window") { pick(HomeUiEvent.NewChat(host.id)) }
+      NewEntryItem("New terminal", "A fresh shell on the desktop") {
+        menu = false
+        onEvent(HomeUiEvent.NewSession(host.id))
+      }
     }
   }
 }

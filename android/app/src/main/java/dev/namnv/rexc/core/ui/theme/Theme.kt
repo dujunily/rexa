@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -12,9 +14,11 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -262,6 +266,14 @@ private const val MID_LUMINANCE = 0.5f
 private val DARK_SCRIM = Color(0x99000000)
 private val LIGHT_SCRIM = Color(0x40000000)
 
+/** How far the dark look's selection highlight lifts from the accent toward the text color. */
+private const val SELECTION_LIFT_DARK = 0.30f
+
+/** The drag handles sit on the background, not under text, so they lift further. */
+private const val HANDLE_LIFT_DARK = 0.45f
+private const val SELECTION_ALPHA_DARK = 0.60f
+private const val SELECTION_ALPHA_LIGHT = 0.32f
+
 @Composable
 fun RexcTheme(
   settings: Settings,
@@ -305,7 +317,24 @@ fun RexcTheme(
       isAppearanceLightNavigationBars = !dark
     }
   }
-  MaterialTheme(colorScheme = palette.toScheme(), content = content)
+  // The selection highlight: Material's default is the accent at 40%, which all but vanishes on
+  // the near-black terminal look — and a terminal palette's ANSI blue can be darker still, so a
+  // selection reads as "nothing happened". Lifting the color toward the text color keeps it
+  // visible whatever the accent is, and more of it makes the selection read at a glance.
+  val selection = remember(palette) { palette.selectionColors() }
+  // Inside MaterialTheme, not around it: MaterialTheme installs its own selection colors.
+  MaterialTheme(colorScheme = palette.toScheme()) {
+    CompositionLocalProvider(LocalTextSelectionColors provides selection, content = content)
+  }
+}
+
+/** [Palette]'s text-selection colors; see the call site for why the defaults are too faint. */
+private fun Palette.selectionColors(): TextSelectionColors {
+  val lift = if (dark) SELECTION_LIFT_DARK else 0f
+  return TextSelectionColors(
+    handleColor = lerp(accent, ink, if (dark) HANDLE_LIFT_DARK else 0f),
+    backgroundColor = lerp(accent, ink, lift).copy(alpha = if (dark) SELECTION_ALPHA_DARK else SELECTION_ALPHA_LIGHT),
+  )
 }
 
 private fun Palette.toScheme(): ColorScheme {

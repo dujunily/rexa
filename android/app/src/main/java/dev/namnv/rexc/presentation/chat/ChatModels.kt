@@ -95,6 +95,11 @@ data class ChatUiModel(
   val notice: String? = null,
   /** The reader is being opened on the host: the pane exists, its conversation is not open yet. */
   val opening: Boolean = false,
+  /**
+   * A fresh agent with no transcript yet: the page waits for the first message, which goes
+   * straight into the pane, and follows the conversation once it exists.
+   */
+  val pending: Boolean = false,
   /** The model the agent's latest turn reported, when it reported one. */
   val model: String? = null,
   /** The reasoning effort the agent reports, when it reports one. */

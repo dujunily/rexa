@@ -4,8 +4,10 @@ import uniffi.rexc_ffi.AlertKind
 
 /** A one-tap answer on a notification. [raw] sends [text] as is, without Enter. */
 internal enum class QuickAction(val label: String, val text: String, val raw: Boolean) {
-  Yes("Yes", "y", raw = false),
-  No("No", "n", raw = false),
+  // The button labels are the notification's own words, in Chinese like the rest of it; Esc is
+  // a key name, so it stays as printed on keyboards.
+  Yes("允许", "y", raw = false),
+  No("拒绝", "n", raw = false),
   Esc("Esc", "\u001b", raw = true),
 }
 

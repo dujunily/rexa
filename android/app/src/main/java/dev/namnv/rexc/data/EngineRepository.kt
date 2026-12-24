@@ -176,6 +176,14 @@ class EngineRepository @Inject constructor(
     engine.networkChanged()
   }
 
+  /**
+   * The built-in tailnet node has just come up (after a network change or a cold start). A host
+   * dialed while the node was still starting failed and sits in its backoff — up to half a
+   * minute between tries; this retries at once, so the phone is back a few seconds after the
+   * node is, not after the backoff runs out.
+   */
+  fun tailnetReady() = onNetworkChanged()
+
   private fun dispatch(event: Event) {
     when (event) {
       is Event.Hosts, is Event.Host -> {
@@ -296,6 +304,33 @@ class EngineRepository @Inject constructor(
   suspend fun loadOlderPage(paneChatId: String): Boolean = call { paneChatMore(paneChatId) }
 
   /**
+   * The pane's conversation once its agent is up, retrying while the command typed into a fresh
+   * shell comes up: reading the conversation before it does finds no process to follow.
+   */
+  suspend fun openPaneChatWhenReady(hostId: String, sessionId: String, blockId: String): PaneChatReady {
+    repeat(AGENT_OPEN_TRIES - 1) {
+      val ready = openPaneChatOnce(hostId, sessionId, blockId)
+      if (ready != PaneChatReady.NOT_AGENT) return ready
+      delay(AGENT_OPEN_STEP_MS)
+    }
+    return openPaneChatOnce(hostId, sessionId, blockId)
+  }
+
+  /** One attempt: open, or say why not — a fresh agent with no transcript yet waits instead. */
+  private suspend fun openPaneChatOnce(hostId: String, sessionId: String, blockId: String): PaneChatReady = try {
+    call { openPaneChat(hostId, sessionId, blockId) }
+    PaneChatReady.OPENED
+  } catch (_: RexcException.NoTranscript) {
+    PaneChatReady.WAITING
+  } catch (_: RexcException.NotAnAgent) {
+    PaneChatReady.NOT_AGENT
+  }
+
+  /** Types a message straight into a pane — Enter included — without a pane chat behind it. */
+  suspend fun quickSay(hostId: String, sessionId: String, blockId: String, text: String) =
+    call { quickReply(hostId, sessionId, blockId, text, null, true) }
+
+  /**
    * Stops a pane chat and ends the reader block it opened on the server. Fire-and-forget: the
    * screen that owned it is going away, and the close itself is a server round trip.
    */
@@ -335,7 +370,17 @@ class EngineRepository @Inject constructor(
 
 /** How long a burst of terminal events settles before the desktop theme is read again. */
 private const val DESKTOP_THEME_SETTLE_MS = 400L
-private const val DESKTOP_THEME_PREFS = "desktop_theme"
+
+/** How long [EngineRepository.openPaneChatWhenReady] keeps asking: the agent's start, 300 ms a try. */
+private const val AGENT_OPEN_TRIES = 10
+private const val AGENT_OPEN_STEP_MS = 300L
+
+/**
+ * Where a pane's conversation stands after [EngineRepository.openPaneChatWhenReady]: open,
+ * waiting for its first message (a fresh agent's transcript does not exist yet), or its agent
+ * never came up.
+ */
+enum class PaneChatReady { OPENED, WAITING, NOT_AGENT }private const val DESKTOP_THEME_PREFS = "desktop_theme"
 private const val UNREAD_PREFS = "unread_alerts"
 private const val UNREAD_KEY = "marks"
 

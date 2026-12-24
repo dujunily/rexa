@@ -362,13 +362,29 @@ async fn run(t: Arc<TerminalHandle>, mut cmd_rx: mpsc::UnboundedReceiver<TermCmd
     };
     let mut stream: Option<(DataStream, mpsc::UnboundedReceiver<DataEvent>)> = None;
     let mut want_ticket = true;
+    let mut first = true;
     loop {
         if want_ticket {
             want_ticket = false;
-            match ticket(&t).await {
+            // The stream's hello carries the ticket, so the WebSocket handshake does not wait
+            // for it: on the first open both go on the wire together, one round trip less on a
+            // relayed link than asking for the ticket first.
+            let (ticket, ws) = if first && stream.is_none() {
+                first = false;
+                let (tk, ws) = tokio::join!(ticket(&t), rexc_client::data::open_ws(&endpoint));
+                (tk, ws.ok())
+            } else {
+                (ticket(&t).await, None)
+            };
+            match ticket {
                 Some(tk) => match &stream {
                     Some((s, _)) => s.restart(tk),
-                    None => stream = Some(DataStream::open(endpoint.clone(), tk)),
+                    None => {
+                        stream = Some(match ws {
+                            Some(ws) => DataStream::open_with_ws(endpoint.clone(), tk, ws),
+                            None => DataStream::open(endpoint.clone(), tk),
+                        });
+                    }
                 },
                 None => {
                     // No connection yet; wait for Reconnected.

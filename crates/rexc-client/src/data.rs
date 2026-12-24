@@ -25,9 +25,15 @@ use crate::{ClientError, Result};
 // enough that a single lost packet failed an open; a quiet dead link is still caught by the
 // ping/watchdog below.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
-const PING_EVERY: Duration = Duration::from_secs(20);
-const DEAD_AFTER: Duration = Duration::from_secs(50);
+// Matched to the control link (see control.rs): a relayed round trip is under two seconds, and
+// a phone switching networks should not sit 50 s before the stream notices the link is gone.
+const PING_EVERY: Duration = Duration::from_secs(10);
+const DEAD_AFTER: Duration = Duration::from_secs(30);
 const MAX_BACKOFF: Duration = Duration::from_secs(5);
+
+/// Where the data stream's WebSocket lives. The ticket rides the first frame, not the URL, so
+/// the connection up to the upgrade needs nothing from `data.connect` — see [`open_ws`].
+pub const DATA_PATH: &str = "/api/data";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum DataEvent {
@@ -65,10 +71,20 @@ impl Drop for DataStream {
 
 impl DataStream {
     pub fn open(endpoint: Endpoint, ticket: String) -> (Self, mpsc::UnboundedReceiver<DataEvent>) {
+        Self::start(endpoint, ticket, None)
+    }
+
+    /// The same stream, but with its WebSocket already up (see [`open_ws`]): the caller ran the
+    /// handshake while the ticket was still on the wire, so the first hello follows at once.
+    pub fn open_with_ws(endpoint: Endpoint, ticket: String, ws: Ws) -> (Self, mpsc::UnboundedReceiver<DataEvent>) {
+        Self::start(endpoint, ticket, Some(ws))
+    }
+
+    fn start(endpoint: Endpoint, ticket: String, ws: Option<Ws>) -> (Self, mpsc::UnboundedReceiver<DataEvent>) {
         let (ev_tx, ev_rx) = mpsc::unbounded_channel();
         let (ticket_tx, ticket_rx) = mpsc::unbounded_channel();
         let (stop_tx, stop_rx) = watch::channel(false);
-        tokio::spawn(run(endpoint, ticket, ticket_rx, stop_rx, ev_tx));
+        tokio::spawn(run(endpoint, ticket, ws, ticket_rx, stop_rx, ev_tx));
         (Self { ticket_tx, stop_tx }, ev_rx)
     }
 
@@ -95,7 +111,14 @@ struct Live {
     received: u64,
 }
 
-async fn run(endpoint: Endpoint, first_ticket: String, mut ticket_rx: mpsc::UnboundedReceiver<String>, mut stop: watch::Receiver<bool>, tx: mpsc::UnboundedSender<DataEvent>) {
+async fn run(
+    endpoint: Endpoint,
+    first_ticket: String,
+    mut first_ws: Option<Ws>,
+    mut ticket_rx: mpsc::UnboundedReceiver<String>,
+    mut stop: watch::Receiver<bool>,
+    tx: mpsc::UnboundedSender<DataEvent>,
+) {
     let mut ticket = Some(first_ticket);
     let mut live: Option<Live> = None;
     let mut splitter = StreamSplitter::new(0);
@@ -107,7 +130,13 @@ async fn run(endpoint: Endpoint, first_ticket: String, mut ticket_rx: mpsc::Unbo
             return;
         }
         let attempt = match (ticket.take(), &live) {
-            (Some(t), _) => Some((connect(&endpoint, Hand::Hello(t)).await, true)),
+            (Some(t), _) => {
+                let attempt = match first_ws.take() {
+                    Some(ws) => greet(ws, Hand::Hello(t)).await,
+                    None => connect(&endpoint, Hand::Hello(t)).await,
+                };
+                Some((attempt, true))
+            }
             (None, Some(l)) => Some((connect(&endpoint, Hand::Resume(l.welcome.reconnect_token, l.received)).await, false)),
             (None, None) => None,
         };
@@ -277,9 +306,21 @@ async fn pause(backoff: &mut Duration, stop: &mut watch::Receiver<bool>) -> bool
     false
 }
 
+/// The WebSocket up, hello not yet sent. The ticket rides the first frame, so this half needs
+/// nothing from `data.connect`: a caller may run it while the ticket request is still on the
+/// wire, and on a relayed link that saves one of the four round trips an open costs.
+pub async fn open_ws(endpoint: &Endpoint) -> Result<Ws> {
+    endpoint.websocket(DATA_PATH, TERMINAL_SUBPROTOCOL).await
+}
+
 async fn connect(endpoint: &Endpoint, hand: Hand) -> Result<(Ws, DataWelcome)> {
+    let ws = open_ws(endpoint).await?;
+    greet(ws, hand).await
+}
+
+/// The handshake frame over an already-open WebSocket, and the welcome it answers with.
+async fn greet(mut ws: Ws, hand: Hand) -> Result<(Ws, DataWelcome)> {
     let fut = async {
-        let mut ws = endpoint.websocket("/api/data", TERMINAL_SUBPROTOCOL).await?;
         let frame = match &hand {
             Hand::Hello(t) => data::hello(&data::decode_ticket(t)?),
             Hand::Resume(token, n) => data::resume(token, *n),

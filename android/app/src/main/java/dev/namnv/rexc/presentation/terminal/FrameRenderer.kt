@@ -157,7 +157,9 @@ class FrameRenderer(context: Context) {
   /** Backgrounds, search matches, then text and its decorations. */
   fun drawGrid(canvas: Canvas, f: Frame, l: Layout) {
     val bg = f.background.toInt()
-    val selColor = blend(f.foreground.toInt(), bg, 0.30f)
+    // A third of the way to the text color read as "barely anything" on the flat black look;
+    // at 42% the selected cells are unmistakable without swallowing their letters.
+    val selColor = blend(f.foreground.toInt(), bg, 0.42f)
     paintedFace = -1
     paintedColorSet = false
     onGrid(canvas, l) {

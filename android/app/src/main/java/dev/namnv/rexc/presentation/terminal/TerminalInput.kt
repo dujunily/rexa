@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.view.KeyEvent
+import android.widget.Toast
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -137,6 +138,8 @@ class TerminalInput(private val context: Context, private val onImage: (Uri) -> 
 
   fun copy(s: String) {
     context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Terminal", s))
+    // The selection clears as the toolbar closes; without a word the copy looks like a miss.
+    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
   }
 
   /** A hardware key. Returns true when handled. Ctrl+Tab goes to [onSwitchPane]. */

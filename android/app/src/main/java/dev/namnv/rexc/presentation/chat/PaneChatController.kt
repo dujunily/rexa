@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.rexc_ffi.ChatItem as FfiChatItem
 import uniffi.rexc_ffi.ChatPhase as FfiChatPhase
 import uniffi.rexc_ffi.Event
@@ -30,6 +31,9 @@ class PaneChatController(private val repo: EngineRepository, private val key: Pa
   /** The engine's id for this pane chat; null until [run] has it. */
   private var paneChatId: String? = null
 
+  /** A nudge to retry the attach while waiting for a fresh agent's first message. */
+  private val kicks = Channel<Unit>(Channel.CONFLATED)
+
   /**
    * Opens the pane chat and applies its events until the collector is cancelled. Opening
    * blocks until the server has the reader up, so it happens off the main thread. Reopening a
@@ -40,10 +44,18 @@ class PaneChatController(private val repo: EngineRepository, private val key: Pa
     // Opening waits on round trips to the host, which on a relayed link is the longest part
     // of the wait: say so instead of showing a screen that looks like an empty pane.
     _model.update { it.copy(opening = true) }
-    val id = open()
+    var id = open()
     _model.update { it.copy(opening = false) }
+    // A fresh agent has written no transcript yet, so there is nothing to follow until its
+    // first message. The page stays usable meanwhile (say() types straight into the pane) and
+    // the attach is retried: at once after a message from here, and on a slow beat otherwise.
+    while (id == null && _model.value.pending) {
+      awaitKick()
+      id = open()
+    }
     if (id == null) return@coroutineScope
     paneChatId = id
+    _model.update { it.copy(pending = false) }
     // Take the events while the history is read: the engine stores an item before it emits it,
     // so the history read after a subscription already holds what the stream sent until then.
     val arrived = Channel<Event.PaneChat>(Channel.UNLIMITED)
@@ -54,9 +66,20 @@ class PaneChatController(private val repo: EngineRepository, private val key: Pa
 
   private suspend fun open(): String? = try {
     repo.call { openPaneChat(key.hostId, key.sessionId, key.blockId).paneChatId }
+  } catch (_: RexcException.NoTranscript) {
+    _model.update { it.copy(pending = true) }
+    null
   } catch (e: RexcException) {
+    _model.update { it.copy(pending = false) }
     fail(e.message ?: "Couldn't open the pane's conversation")
     null
+  }
+
+  /** Waits for a nudge (a message just went out) or the heartbeat, so a desktop-typed first
+   *  message is still noticed. Each attempt spawns and closes a reader block on the host, so
+   *  the idle beat is deliberately slow. */
+  private suspend fun awaitKick() {
+    withTimeoutOrNull(PENDING_HEARTBEAT_MS) { kicks.receive() }
   }
 
   /** The pane chat's own list, which is authoritative at this point: the stream only carries changes. */
@@ -144,7 +167,10 @@ class PaneChatController(private val repo: EngineRepository, private val key: Pa
 
   /** Types a message into the pane, Enter included. False when it could not go. */
   suspend fun say(text: String): Boolean {
-    val id = paneChatId ?: return false
+    val id = paneChatId
+    // Waiting for a first message: there is no reader to send through, so it is typed
+    // straight into the pane — which is what creates the transcript being waited for.
+    if (id == null) return if (_model.value.pending) type(text) else false
     return try {
       repo.call { paneChatSend(id, text) }
       _model.update { it.copy(notice = null) }
@@ -153,6 +179,18 @@ class PaneChatController(private val repo: EngineRepository, private val key: Pa
       fail(e.message ?: "Couldn't type into the pane")
       false
     }
+  }
+
+  /** Types a message into the pane itself, for a page waiting on a fresh agent's first one. */
+  private suspend fun type(text: String): Boolean = try {
+    repo.quickSay(key.hostId, key.sessionId, key.blockId, text)
+    _model.update { it.copy(notice = null) }
+    // The first message is the one that creates the transcript: try attaching right away.
+    kicks.trySend(Unit)
+    true
+  } catch (e: RexcException) {
+    fail(e.message ?: "Couldn't type into the pane")
+    false
   }
 
   /** Stops the reader and ends its block; the pane itself keeps running on the desktop. */
@@ -181,3 +219,6 @@ private fun FfiChatPhase.toUi(): ChatPhase = when (this) {
   FfiChatPhase.WORKING -> ChatPhase.WORKING
   FfiChatPhase.EXITED -> ChatPhase.EXITED
 }
+
+/** How often a waiting page retries the attach with no message of its own to trigger it. */
+private const val PENDING_HEARTBEAT_MS = 10_000L

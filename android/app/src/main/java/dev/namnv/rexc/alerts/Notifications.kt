@@ -24,19 +24,22 @@ object Notifications {
   private const val FINISHED = "finished"
   private const val SENT_TIMEOUT_MS = 4_000L
 
+  // The names and descriptions are what the system's notification settings page shows; they are
+  // read there by a Chinese-speaking user, so they are in Chinese. A channel's name and
+  // description can still be updated by re-creating it; its importance cannot.
   fun ensureChannels(context: Context) {
     val nm = context.getSystemService(NotificationManager::class.java)
     nm.createNotificationChannel(
-      NotificationChannel(NEEDS_YOU, "Needs you", NotificationManager.IMPORTANCE_HIGH).apply {
-        description = "A program is waiting for your answer"
+      NotificationChannel(NEEDS_YOU, "需要你处理", NotificationManager.IMPORTANCE_HIGH).apply {
+        description = "有程序正在等待你的回答"
       },
     )
     nm.createNotificationChannel(
-      NotificationChannel(UPDATES, "Failed and other updates", NotificationManager.IMPORTANCE_DEFAULT),
+      NotificationChannel(UPDATES, "失败与其他更新", NotificationManager.IMPORTANCE_DEFAULT),
     )
     // Finishing is good news, not an interruption: it shows up without sound or a heads-up.
     nm.createNotificationChannel(
-      NotificationChannel(FINISHED, "Finished", NotificationManager.IMPORTANCE_LOW),
+      NotificationChannel(FINISHED, "已完成", NotificationManager.IMPORTANCE_LOW),
     )
   }
 
@@ -156,9 +159,14 @@ object Notifications {
     }
     // Android shows three actions: Reply stays among them and the rarely needed Esc goes last.
     common.forEach { add(quickAction(context, alert, id, it)) }
-    add(replyAction(context, alert, id, pane))
+    // A question is answered by picking one of its options in the app, not by typing free
+    // text into the pane, which selects nothing: it gets no reply field, and the tap opens it.
+    if (!isQuestion(alert.kind)) add(replyAction(context, alert, id, pane))
     rare.forEach { add(quickAction(context, alert, id, it)) }
   }
+
+  /** An agent's question (AskUserQuestion): its answer is a choice, not a line of text. */
+  private fun isQuestion(kind: AlertKind): Boolean = kind is AlertKind.Blocked && kind.kind == "question"
 
   /** Inline text that [ReplyReceiver] types into the pane, followed by Enter. */
   private fun quickAction(context: Context, alert: Alert, id: Int, action: QuickAction): Notification.Action.Builder {
@@ -197,9 +205,9 @@ object Notifications {
       intent,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
     )
-    return Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_notification), "Reply", pi)
+    return Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_notification), "回复", pi)
       .addRemoteInput(
-        RemoteInput.Builder(ReplyReceiver.KEY_REPLY).setLabel("Type into ${pane ?: alert.title}").build(),
+        RemoteInput.Builder(ReplyReceiver.KEY_REPLY).setLabel("输入到 ${pane ?: alert.title}").build(),
       )
       .setAllowGeneratedReplies(false)
   }
@@ -218,7 +226,7 @@ object Notifications {
   fun replied(context: Context, id: Int, text: String, error: String?, appLock: Boolean) {
     val n = Notification.Builder(context, UPDATES)
       .setSmallIcon(R.drawable.ic_notification)
-      .setContentTitle(if (error == null) "Sent" else "Couldn't send")
+      .setContentTitle(if (error == null) "已发送" else "发送失败")
       .setContentText(if (error == null) text else "$text — $error")
       .setTimeoutAfter(if (error == null) SENT_TIMEOUT_MS else 0)
       .setOnlyAlertOnce(true)
@@ -232,7 +240,7 @@ object Notifications {
   fun notWaiting(context: Context, id: Int, text: String, message: String?, appLock: Boolean) {
     val n = Notification.Builder(context, UPDATES)
       .setSmallIcon(R.drawable.ic_notification)
-      .setContentTitle(message ?: "No longer waiting — reply not sent")
+      .setContentTitle(message ?: "已不再等待 — 回复未发送")
       .setContentText(text)
       .setOnlyAlertOnce(true)
       .setAutoCancel(true)

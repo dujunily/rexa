@@ -5,6 +5,7 @@ package dev.namnv.rexc.presentation.chat
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
+import android.widget.Toast
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -53,6 +54,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -68,6 +70,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -76,6 +79,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.TextToolbar
+import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -166,7 +172,6 @@ fun ChatTimeline(
         if (atTopRow && scrolling) onLoadOlder()
       }
   }
-  val scope = rememberCoroutineScope()
   // One selection container for the whole list: a long press picks words, drags the handles, and
   // the system toolbar copies. The list keeps scrolling while a selection is up: a long press
   // during a scroll left the selection behind, and the list then refused to move at all.
@@ -177,36 +182,89 @@ fun ChatTimeline(
   val toggleRun: (String) -> Unit = { runKey ->
     openRuns = if (runKey in openRuns) openRuns - runKey else openRuns + runKey
   }
-  Box(modifier.fillMaxWidth()) {
-    SelectionContainer(state = selection, modifier = Modifier.fillMaxSize()) {
-      LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        reverseLayout = true,
-        contentPadding = PaddingValues(horizontal = Space.l, vertical = Space.m),
-        verticalArrangement = Arrangement.spacedBy(Space.s),
-      ) {
-        if (reversed.isEmpty()) item(key = "empty") { empty() }
-        items(reversed, key = { it.key }) { row ->
-          ChatRow(row, cwd, onRetry, openRuns, toggleRun)
+  WithCopyReporting {
+    Box(modifier.fillMaxWidth()) {
+      SelectionContainer(state = selection, modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+          state = listState,
+          modifier = Modifier.fillMaxSize(),
+          reverseLayout = true,
+          contentPadding = PaddingValues(horizontal = Space.l, vertical = Space.m),
+          verticalArrangement = Arrangement.spacedBy(Space.s),
+        ) {
+          if (reversed.isEmpty()) item(key = "empty") { empty() }
+          items(reversed, key = { it.key }) { row ->
+            ChatRow(row, cwd, onRetry, openRuns, toggleRun)
+          }
+          // The list is reversed, so the last entry is the one drawn at the top.
+          if (header != null) item(key = "older") { header() }
         }
-        // The list is reversed, so the last entry is the one drawn at the top.
-        if (header != null) item(key = "older") { header() }
       }
-    }
-    if (!follow.following || follow.unseen > 0) {
-      NewEntriesPill(
-        count = follow.unseen,
-        onClick = {
-          // Jump straight to the newest entry: an animated scroll through a long conversation
-          // would read as the list itself racing through every message in between.
-          scope.launch { listState.scrollToItem(0) }
-          follow.followAgain()
-        },
-        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = Space.xl),
-      )
+      NewestPill(follow, listState, Modifier.align(Alignment.BottomCenter).padding(bottom = Space.xl))
     }
   }
+}
+
+/** The way back to the newest entry: shown once the list is scrolled away or new ones arrived. */
+@Composable
+private fun NewestPill(follow: NewestFollow, listState: LazyListState, modifier: Modifier = Modifier) {
+  if (follow.following && follow.unseen == 0) return
+  val scope = rememberCoroutineScope()
+  NewEntriesPill(
+    count = follow.unseen,
+    onClick = {
+      // Jump straight to the newest entry: an animated scroll through a long conversation
+      // would read as the list itself racing through every message in between.
+      scope.launch { listState.scrollToItem(0) }
+      follow.followAgain()
+    },
+    modifier = modifier,
+  )
+}
+
+/**
+ * Runs [content] under the system's floating text toolbar, made to say when a copy happened:
+ * the selection vanishes and the text is on the clipboard, with nothing saying the tap landed.
+ */
+@Composable
+private fun WithCopyReporting(content: @Composable () -> Unit) {
+  val context = LocalContext.current
+  val system = LocalTextToolbar.current
+  val toolbar = remember(system, context) {
+    CopyReportingToolbar(system) { Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show() }
+  }
+  CompositionLocalProvider(LocalTextToolbar provides toolbar, content = content)
+}
+
+/** The system's floating text toolbar, made to say when a copy happened. */
+private class CopyReportingToolbar(
+  private val system: TextToolbar,
+  private val onCopied: () -> Unit,
+) : TextToolbar {
+  override val status: TextToolbarStatus get() = system.status
+
+  override fun showMenu(
+    rect: Rect,
+    onCopyRequested: (() -> Unit)?,
+    onPasteRequested: (() -> Unit)?,
+    onCutRequested: (() -> Unit)?,
+    onSelectAllRequested: (() -> Unit)?,
+  ) {
+    system.showMenu(
+      rect,
+      onCopyRequested?.let { copy ->
+        {
+          copy()
+          onCopied()
+        }
+      },
+      onPasteRequested,
+      onCutRequested,
+      onSelectAllRequested,
+    )
+  }
+
+  override fun hide() = system.hide()
 }
 
 /** A row the person asked to see, from the conversation's message list. */

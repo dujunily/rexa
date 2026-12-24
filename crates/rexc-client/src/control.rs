@@ -20,8 +20,12 @@ use crate::{ClientError, Result};
 
 // One round trip on a relayed mobile link; five seconds did not leave room for a slow one.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(12);
-const PING_EVERY: Duration = Duration::from_secs(20);
-const DEAD_AFTER: Duration = Duration::from_secs(50);
+// A relayed link's round trip is under two seconds; the detection window is what separates a
+// dead link from a slow one. It used to be 50 s (a phone switching networks then waited that
+// long before anything reconnected), and three unanswered pings 30 s after a switch is still
+// well clear of jitter.
+const PING_EVERY: Duration = Duration::from_secs(10);
+const DEAD_AFTER: Duration = Duration::from_secs(30);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq)]

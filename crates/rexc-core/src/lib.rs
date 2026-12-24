@@ -130,6 +130,10 @@ pub enum EngineError {
     /// The pane has no foreground program with a Claude Code session behind it.
     #[error("this pane is not running a Claude Code session")]
     NotAnAgent,
+    /// The pane's agent is up but has written nothing yet: a fresh session with no transcript
+    /// to follow. Sending the first message makes one; until then a page waits for it.
+    #[error("this session has no saved conversation yet")]
+    NoTranscript,
     #[error("host is not connected")]
     Offline,
     /// A reply's prompt is gone (answered, changed, or the program moved on); nothing was typed.
@@ -687,9 +691,9 @@ impl Engine {
         if host.control().is_none() {
             host.send(HostCmd::Connect);
         }
-        let (reader_block_id, ticket, cwd, compact) = self.block_on(pane_chat::open(&host, session_id, block_id))?;
+        let (reader_block_id, ticket, cwd, compact, ws) = self.block_on(pane_chat::open(&host, session_id, block_id))?;
         let id = store::new_id("pane");
-        let pane = pane_chat::PaneChat::spawn(id.clone(), host, session_id, block_id, &reader_block_id, &cwd, compact, ticket, self.notifier.clone(), self.runtime.handle());
+        let pane = pane_chat::PaneChat::spawn(id.clone(), host, session_id, block_id, &reader_block_id, &cwd, compact, ticket, ws, self.notifier.clone(), self.runtime.handle());
         self.pane_chats.lock().insert(id.clone(), pane);
         Ok(id)
     }

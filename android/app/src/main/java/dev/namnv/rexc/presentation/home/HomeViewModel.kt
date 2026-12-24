@@ -7,7 +7,8 @@ import dev.namnv.rexc.base.EventChannel
 import dev.namnv.rexc.base.HasEventFlow
 import dev.namnv.rexc.core.dispatcher.WHILE_UI_SUBSCRIBED
 import dev.namnv.rexc.data.EngineRepository
-import dev.namnv.rexc.navigation.Chat
+import dev.namnv.rexc.data.PaneChatReady
+import dev.namnv.rexc.navigation.PaneChat
 import dev.namnv.rexc.navigation.Terminal
 import javax.inject.Inject
 import kotlinx.collections.immutable.ImmutableList
@@ -31,6 +32,32 @@ import uniffi.rexc_ffi.RexcException
 
 private const val PREVIEW_LINES = 4u
 private const val REFRESH_SPINNER_MS = 700L
+
+/** What "New conversation" types into the fresh pane: the agent command, then Return. */
+private val AGENT_KEYS = listOf("c", "c", "Enter")
+
+/** The same on a Windows host, where the agent is the npm-installed `claude`, not the `cc` alias. */
+private val WINDOWS_AGENT_KEYS = listOf("c", "l", "a", "u", "d", "e", "Enter")
+
+/** Whether a host path is a Windows one (`C:\…`, `C:/…`, or anything with a backslash). */
+private fun isWindowsPath(path: String): Boolean =
+  path.contains('\\') || (path.length >= 2 && path[0].isLetter() && path[1] == ':')
+
+/**
+ * The directory a new window should open in. A session the server created itself — as a phone's
+ * New conversation does when the host has no pane yet — runs in the Rex server's own state
+ * directory (`…\AppData\Roaming\rex`, `~/Library/Application Support/rex`): an agent put there
+ * would scatter its files among the server's. One level up is a person's real space.
+ */
+internal fun workDir(cwd: String): String {
+  val trimmed = cwd.trim().trimEnd('/', '\\')
+  val cut = trimmed.lastIndexOfAny(charArrayOf('/', '\\'))
+  if (cut <= 0) return cwd
+  val name = trimmed.substring(cut + 1)
+  val underServer = trimmed.contains("AppData", ignoreCase = true) ||
+    trimmed.contains("Application Support", ignoreCase = true)
+  return if (name.equals("rex", ignoreCase = true) && underServer) trimmed.substring(0, cut) else cwd
+}
 
 /** Owns the home list: hosts with their session → tab → pane groups, the inbox, and the host sheet. */
 @HiltViewModel
@@ -250,18 +277,43 @@ class HomeViewModel @Inject constructor(private val repo: EngineRepository) :
     openPane(pane)
   }
 
-  /** Starts a new conversation on the host: a fresh agent the desktop shows in a window of its own. */
+  /**
+   * Starts a new conversation on the host: a terminal window of its own with the agent command
+   * typed into it, then the pane's conversation page. The agent runs exactly as a person would
+   * start it on the desktop — the pane's login shell holds the profile and the `cc` alias — and
+   * it stays visible there, so either side can watch or steer the same conversation.
+   */
   private fun newChat(hostId: String) {
     if (local.value.busyChatHostId != null) return
     local.update { it.copy(busyChatHostId = hostId) }
     viewModelScope.launch {
       try {
-        // The chat runs in one of the host's sessions; with none open it needs one first. Its
+        // The window opens in one of the host's sessions; with none open it needs one first. Its
         // directory is the first pane's, which is where a person last worked.
         val known = panes.value[hostId].orEmpty()
         val sessionId = known.firstOrNull()?.sessionId ?: repo.call { newSession(hostId, null) }
-        val cwd = known.firstOrNull { it.sessionId == sessionId }?.cwd.orEmpty()
-        effects.trySend(HomeEffect.OpenChat(Chat(hostId, sessionId, cwd)))
+        val cwd = workDir(known.firstOrNull { it.sessionId == sessionId }?.cwd.orEmpty())
+        val blockId = if (known.any { it.sessionId == sessionId }) {
+          repo.call { newWindow(hostId, sessionId, cwd.ifBlank { null }) }
+        } else {
+          // A fresh session already holds one shell window; start the agent in it.
+          repo.call { listPanes(hostId) }.firstOrNull { it.sessionId == sessionId }?.blockId
+            ?: repo.call { newWindow(hostId, sessionId, cwd.ifBlank { null }) }
+        }
+        // The agent's own command: this phone's owner has `cc` as a shell alias on macOS hosts,
+        // but a Windows host has only the npm-installed `claude` on PATH, so the pane's own
+        // directory decides which is typed.
+        val paneCwd = repo.call { listPanes(hostId) }.firstOrNull { it.blockId == blockId }?.cwd.orEmpty()
+        val keys = if (isWindowsPath(paneCwd)) WINDOWS_AGENT_KEYS else AGENT_KEYS
+        repo.call { paneChatKeys(hostId, sessionId, blockId, keys) }
+        // The keys land in the shell at once, but the agent behind them takes a moment to come
+        // up. A fresh agent has no transcript until its first message, which the page handles
+        // itself; a pane the conversation cannot follow opens as its terminal instead.
+        if (repo.openPaneChatWhenReady(hostId, sessionId, blockId) == PaneChatReady.NOT_AGENT) {
+          effects.trySend(HomeEffect.OpenTerminal(Terminal(hostId, sessionId, blockId)))
+          return@launch
+        }
+        effects.trySend(HomeEffect.OpenPaneChat(PaneChat(hostId, sessionId, blockId)))
       } catch (e: RexcException) {
         effects.trySend(HomeEffect.Message(e.message ?: "Could not start a conversation"))
       } finally {

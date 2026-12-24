@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.CircularProgressIndicator
@@ -168,7 +167,8 @@ internal fun TabRow(tab: TabUi, stale: Boolean, edge: CardEdge, onToggle: () -> 
 
 /**
  * One pane: who runs in it, what it is doing and where. A tap opens its conversation when it
- * runs Claude Code, else its terminal — the trailing icon says which, before the tap.
+ * runs Claude Code, else its terminal. Only a shell row carries a trailing icon — the one tap
+ * that does not read as "the obvious thing"; a conversation needs no glyph saying so.
  */
 @Composable
 internal fun PaneRow(
@@ -205,11 +205,11 @@ internal fun PaneRow(
     Spacer(Modifier.width(Space.s))
     if (opening) {
       CircularProgressIndicator(Modifier.size(SPINNER_SIZE), strokeWidth = 2.dp, color = Colors.accent)
-    } else {
+    } else if (!pane.agent) {
       Icon(
-        if (pane.agent) Icons.AutoMirrored.Filled.Chat else Icons.Default.Terminal,
-        contentDescription = if (pane.agent) "Open conversation" else "Open terminal",
-        tint = if (pane.agent) Colors.accent else Colors.line,
+        Icons.Default.Terminal,
+        contentDescription = "Open terminal",
+        tint = Colors.line,
         modifier = Modifier.size(ICON_SIZE),
       )
     }
