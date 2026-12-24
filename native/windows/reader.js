@@ -438,21 +438,6 @@ function sessionTranscript() {
     }
     return newest ? newest.file : null;
   };
-  if (label === 'rexc-agent') {
-    // A sub-agent's transcript sits in its session's subagents directory; a spawn too fresh to
-    // have one is not readable yet.
-    const sid = pid;
-    const origin = find(sid);
-    if (!origin) return fail('no-transcript');
-    statePath = path.join(home, '.claude', 'sessions', sid + '.rexc-page-' + agentId);
-    const t = path.join(path.dirname(origin), sid, 'subagents', 'agent-' + agentId + '.jsonl');
-    try {
-      fs.statSync(t);
-    } catch (e) {
-      return fail('no-transcript');
-    }
-    return { sid: sid, transcript: t };
-  }
   const j = path.join(home, '.claude', 'sessions', pid + '.json');
   let info;
   try {
@@ -488,6 +473,18 @@ function sessionTranscript() {
     if (!nt) break;
     sid = next;
     t = nt;
+  }
+  if (label === 'rexc-agent') {
+    // A sub-agent's transcript sits in its session's subagents directory; a spawn too fresh to
+    // have one is not readable yet.
+    statePath = path.join(home, '.claude', 'sessions', pid + '.rexc-page-' + agentId);
+    const agentFile = path.join(path.dirname(t), sid, 'subagents', 'agent-' + agentId + '.jsonl');
+    try {
+      fs.statSync(agentFile);
+    } catch (e) {
+      return fail('no-transcript');
+    }
+    return { sid: sid, transcript: agentFile };
   }
   return { sid: sid, transcript: t };
 }

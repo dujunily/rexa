@@ -119,24 +119,19 @@ const GO: &str = "rexc-go\n";
 /// without it every reconnect would carry the terminal's whole scrollback as a snapshot.
 /// It also keeps the server from holding megabytes of output nobody reads.
 const READER: &str = r#"h=$HOME
-# Two modes share this script. `rexc-pane <pid> <bytes>` follows a pane's session, found through
-# the pid's sessions record; `rexc-agent <session-id> <bytes> <agent-id>` follows one sub-agent
-# the session spawned, found in the session's subagents directory. Both speak the same marks.
-if [ "$0" = rexc-agent ]; then
-  sid=$1
-else
-  j=$h/.claude/sessions/$1.json
-  if [ ! -r "$j" ]; then printf 'rexc-pane-fail:no-session\r\n'; exec sleep 300; fi
-  sid=$(sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p' "$j")
-  if [ -z "$sid" ]; then printf 'rexc-pane-fail:no-session-id\r\n'; exec sleep 300; fi
-fi
+# Two modes share this script, and both start from the pane's pid: `rexc-pane <pid> <bytes>`
+# follows the pane's session, `rexc-agent <pid> <bytes> <agent-id>` one sub-agent that session
+# spawned (found in the session's subagents directory). Both speak the same marks.
+j=$h/.claude/sessions/$1.json
+if [ ! -r "$j" ]; then printf 'rexc-pane-fail:no-session\r\n'; exec sleep 300; fi
+sid=$(sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p' "$j")
+if [ -z "$sid" ]; then printf 'rexc-pane-fail:no-session-id\r\n'; exec sleep 300; fi
 t=
 for f in "$h"/.claude/projects/*/"$sid".jsonl; do
   [ -f "$f" ] || continue
   if [ -z "$t" ] || [ "$f" -nt "$t" ]; then t=$f; fi
 done
 if [ -z "$t" ]; then printf 'rexc-pane-fail:no-transcript\r\n'; exec sleep 300; fi
-if [ "$0" != rexc-agent ]; then
 # A session can continue in a new one (a parked job, or a long conversation moved on): its
 # transcript ends with a "continued-in" record and the new session's transcript carries the
 # whole history over. Following the chain keeps the conversation whole past that point; the
@@ -153,7 +148,7 @@ while [ "$n" -lt 8 ]; do
   [ -z "$nt" ] && break
   sid=$nx; t=$nt; n=$((n+1))
 done
-else
+if [ "$0" = rexc-agent ]; then
   # A sub-agent's transcript sits in its session's subagents directory; a spawn too fresh to
   # have one is not readable yet.
   t=$(dirname "$t")/"$sid"/subagents/"agent-$3".jsonl
@@ -1412,12 +1407,12 @@ async fn open_mode(host: &HostHandle, session_id: &str, block_id: &str, agent: O
         let reader = install_windows_reader(&control, session_id, home).await?;
         tracing::info!("pane chat open {session_id}/{block_id}: Windows reader at {reader}");
         match agent {
-            Some(agent_id) => json!(["node", reader, "rexc-agent", session_id, REPLAY_BYTES.to_string(), agent_id]),
+            Some(agent_id) => json!(["node", reader, "rexc-agent", pid.to_string(), REPLAY_BYTES.to_string(), agent_id]),
             None => json!(["node", reader, "rexc-pane", pid.to_string(), REPLAY_BYTES.to_string()]),
         }
     } else {
         match agent {
-            Some(agent_id) => json!(["/bin/sh", "-c", READER, "rexc-agent", session_id, REPLAY_BYTES.to_string(), agent_id]),
+            Some(agent_id) => json!(["/bin/sh", "-c", READER, "rexc-agent", pid.to_string(), REPLAY_BYTES.to_string(), agent_id]),
             None => json!(["/bin/sh", "-c", READER, "rexc-pane", pid.to_string(), REPLAY_BYTES.to_string()]),
         }
     };

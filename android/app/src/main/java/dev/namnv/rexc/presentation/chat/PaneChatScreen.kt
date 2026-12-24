@@ -234,19 +234,19 @@ fun PaneChatScreen(
 }
 
 /**
- * The session's sub-agents, under the conversation: what each was told to do, a dot while it
- * runs. A tap opens that sub-agent's own conversation; the strip scrolls sideways when the
- * session spawned many.
+ * The sub-agents still running, under the conversation: what each was told to do, a dot since
+ * every card here runs. A tap opens that sub-agent's own conversation; finished ones leave the
+ * strip, so it only ever shows what is working right now.
  */
 @Composable
 private fun SubAgentStrip(agents: List<ChatAgent>, onOpen: (ChatAgent) -> Unit) {
-  // Running first: the finished ones stay for a while as a record of what ran.
-  val ordered = remember(agents) { agents.sortedBy { it.finished } }
+  val running = remember(agents) { agents.filter { !it.finished } }
+  if (running.isEmpty()) return
   LazyRow(
     modifier = Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = Space.xs),
     horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(Space.xs),
   ) {
-    items(ordered, key = { it.id }) { agent ->
+    items(running, key = { it.id }) { agent ->
       Row(
         Modifier
           .clip(RoundedCornerShape(Radius.chip))
@@ -256,7 +256,7 @@ private fun SubAgentStrip(agents: List<ChatAgent>, onOpen: (ChatAgent) -> Unit) 
           .padding(horizontal = Space.s, vertical = Space.xs),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Box(Modifier.size(7.dp).clip(CircleShape).background(if (agent.finished) Colors.muted else Colors.accent))
+        Box(Modifier.size(7.dp).clip(CircleShape).background(Colors.accent))
         Column(Modifier.padding(start = Space.xs)) {
           Text(
             agent.description.ifBlank { agent.agentType.ifBlank { "Sub-agent" } },
@@ -265,15 +265,13 @@ private fun SubAgentStrip(agents: List<ChatAgent>, onOpen: (ChatAgent) -> Unit) 
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
-          if (agent.agentType.isNotBlank()) {
-            Text(
-              if (agent.finished) "${agent.agentType} · done" else "${agent.agentType} · running",
-              color = Colors.muted,
-              fontSize = 11.sp,
-              fontFamily = MonoFamily,
-              maxLines = 1,
-            )
-          }
+          Text(
+            if (agent.agentType.isNotBlank()) "${agent.agentType} · running" else "running",
+            color = Colors.muted,
+            fontSize = 11.sp,
+            fontFamily = MonoFamily,
+            maxLines = 1,
+          )
         }
       }
     }
