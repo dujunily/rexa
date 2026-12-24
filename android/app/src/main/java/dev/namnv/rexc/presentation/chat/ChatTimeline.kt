@@ -237,10 +237,7 @@ private fun WithCopyReporting(content: @Composable () -> Unit) {
 }
 
 /** The system's floating text toolbar, made to say when a copy happened. */
-private class CopyReportingToolbar(
-  private val system: TextToolbar,
-  private val onCopied: () -> Unit,
-) : TextToolbar {
+private class CopyReportingToolbar(private val system: TextToolbar, private val onCopied: () -> Unit) : TextToolbar {
   override val status: TextToolbarStatus get() = system.status
 
   override fun showMenu(

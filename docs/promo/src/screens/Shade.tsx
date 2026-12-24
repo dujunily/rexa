@@ -72,10 +72,10 @@ export const Shade: React.FC<ShadeProps> = ({reply, typing, arrive = 1}) => {
 	return (
 		<Screen bg={C.sysBg} status={<StatusBar date ink={C.sysInk} />}>
 			<div style={{fontFamily: UI}}>
-				<Tile on left={16} top={50} label="Internet" arrow icon={<Signal color={C.sysTileInk} size={20} />} />
-				<Tile on left={209} top={50} label="Bluetooth" arrow icon={<Bluetooth color={C.sysTileInk} size={22} />} />
-				<Tile on={false} dim left={16} top={119} label="Flashlight" icon={<Flashlight color="#8E9099" size={22} />} />
-				<Tile on={false} left={209} top={119} label="Do Not Disturb" icon={<Dnd color={C.sysInk} size={22} />} />
+				<Tile on left={16} top={50} label="互联网" arrow icon={<Signal color={C.sysTileInk} size={20} />} />
+				<Tile on left={209} top={50} label="蓝牙" arrow icon={<Bluetooth color={C.sysTileInk} size={22} />} />
+				<Tile on={false} dim left={16} top={119} label="手电筒" icon={<Flashlight color="#8E9099" size={22} />} />
+				<Tile on={false} left={209} top={119} label="勿扰" icon={<Dnd color={C.sysInk} size={22} />} />
 				<div style={{position: 'absolute', left: 0, right: 0, top: 202, bottom: 0, background: C.sysPanel, borderRadius: '28px 28px 0 0'}} />
 				<div
 					style={{
@@ -96,11 +96,11 @@ export const Shade: React.FC<ShadeProps> = ({reply, typing, arrive = 1}) => {
 						</div>
 						<div style={{flex: 1, minWidth: 0}}>
 							<div style={{display: 'flex', alignItems: 'center', gap: 5, fontSize: 15.5, color: C.sysInk, whiteSpace: 'nowrap'}}>
-								claude needs you
-								<span style={{fontSize: 13, color: C.sysMuted}}>· studio › rexc › claude</span>
+								rexa
+								<span style={{fontSize: 13, color: C.sysMuted}}>· studio</span>
 								<Bell color={C.sysMuted} size={14} />
 							</div>
-							<div style={{fontSize: 15, color: C.sysMuted, marginTop: 4}}>Make this edit to Dock.kt?</div>
+							<div style={{fontSize: 15, color: C.sysMuted, marginTop: 4}}>claude · Make this edit to Dock.kt?</div>
 						</div>
 						<div style={{width: 26, height: 26, borderRadius: 13, background: C.sysBtn, display: 'flex', alignItems: 'center', justifyContent: 'center'}}>
 							<ExpandMore color={C.sysInk} size={20} />
@@ -108,9 +108,9 @@ export const Shade: React.FC<ShadeProps> = ({reply, typing, arrive = 1}) => {
 					</div>
 					{reply === undefined ? (
 						<div style={{display: 'flex', gap: 30, marginTop: 22, paddingLeft: 52, fontSize: 15.5, fontWeight: 500, color: C.sysAction}}>
-							<span>Yes</span>
-							<span>No</span>
-							<span>Reply</span>
+							<span>允许</span>
+							<span>拒绝</span>
+							<span>回复</span>
 						</div>
 					) : (
 						<div style={{display: 'flex', alignItems: 'center', marginTop: 18, gap: 12}}>
@@ -127,38 +127,15 @@ export const Shade: React.FC<ShadeProps> = ({reply, typing, arrive = 1}) => {
 									color: C.sysInk,
 								}}
 							>
-								{reply || <span style={{color: '#8E9099'}}>Reply</span>}
+								{reply || <span style={{color: '#8E9099'}}>输入到 rexa</span>}
 								{caretOn ? <span style={{display: 'inline-block', width: 2, height: 20, background: C.sysAction, marginLeft: 1}} /> : null}
 							</div>
 							<Send color={C.sysAction} size={26} />
 						</div>
 					)}
 				</div>
-				<div style={{position: 'absolute', left: 32, top: 374 + (reply === undefined ? 0 : 32), fontSize: 15, color: C.sysInk}}>Silent</div>
-				<div
-					style={{
-						position: 'absolute',
-						left: 16,
-						right: 17,
-						top: 410 + (reply === undefined ? 0 : 32),
-						height: 83,
-						borderRadius: 28,
-						background: C.sysCard,
-						display: 'flex',
-						alignItems: 'center',
-						padding: '0 16px',
-						gap: 12,
-					}}
-				>
-					<AppIcon />
-					<div style={{flex: 1}}>
-						<div style={{fontSize: 15.5, color: C.sysInk}}>Watching for alerts</div>
-						<div style={{fontSize: 14.5, color: C.sysMuted, marginTop: 3}}>studio, build-box</div>
-					</div>
-					<div style={{width: 26, height: 26, borderRadius: 13, background: C.sysBtn, display: 'flex', alignItems: 'center', justifyContent: 'center'}}>
-						<ExpandMore color={C.sysInk} size={20} />
-					</div>
-				</div>
+				<div style={{position: 'absolute', left: 32, top: 374 + (reply === undefined ? 0 : 32), fontSize: 15, color: C.sysInk}}>静默</div>
+
 			</div>
 		</Screen>
 	);

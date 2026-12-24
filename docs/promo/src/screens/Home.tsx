@@ -138,7 +138,7 @@ export const AppBar: React.FC = () => {
 	const t = useClock();
 	return (
 		<div style={{height: 64, display: 'flex', alignItems: 'center', padding: '0 4px 0 16px'}}>
-			<div style={{fontSize: 28, fontWeight: 700, color: C.ink, letterSpacing: -0.2}}>rexc</div>
+			<div style={{fontSize: 28, fontWeight: 700, color: C.ink, letterSpacing: -0.2}}>rexa</div>
 			<div style={{width: 11, height: 24, background: C.accent, marginLeft: 2, opacity: t % 1.1 < 0.6 ? 1 : 0}} />
 			<div style={{flex: 1}} />
 			<div style={{width: 48, display: 'flex', justifyContent: 'center'}}>

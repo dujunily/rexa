@@ -14,6 +14,7 @@ import timber.log.Timber
 @HiltAndroidApp
 class RexcApplication : Application() {
   @Inject lateinit var engine: EngineRepository
+
   @Inject lateinit var tailnet: Tailnet
 
   override fun onCreate() {

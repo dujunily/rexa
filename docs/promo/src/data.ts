@@ -9,7 +9,7 @@ export const claudeInbox = (extra: Partial<InboxItem> = {}): InboxItem => ({
 	agent: 'claude',
 	state: 'blocked',
 	title: CLAUDE_ASK,
-	meta: 'claude · wants permission · studio › rexc › claude',
+	meta: 'claude · wants permission · studio › rexa › claude',
 	preview: [' Make this edit to Dock.kt?', ' ❯ 1. Yes', '   2. Yes, allow edits this session…'],
 	...extra,
 });
@@ -28,7 +28,7 @@ export const hosts = (claude: ClaudeStage = 'blocked'): HostCard[] => [
 		name: 'studio',
 		sessions: [
 			{
-				label: 'rexc',
+				label: 'rexa',
 				agent: 'claude',
 				state: claude,
 				activity: {
@@ -61,7 +61,7 @@ const I = C.tInk;
 const G = C.tGrey;
 
 const head: Line[] = [
-	[[' ✻ ', C.clay], ['claude', I, true], [' · ~/src/rexc', G]],
+	[[' ✻ ', C.clay], ['claude', I, true], [' · ~/src/rexa', G]],
 	[],
 	[[' > ', G], ['Why does a dock key fire only once?', I]],
 	[],
@@ -163,5 +163,5 @@ export const gitLog: Line[] = [
 	[['| ', C.green], ['* '], ['| ', C.red], ['f416afc', Y], [' Terminal: editable dock with snipp..']],
 	[['| ', C.green], ['|/', C.red]],
 	[['* '], ['| ', C.red], ['f8303c9', Y], [' Home: battery-optimisation hint wi..']],
-	[['~/src/rexc', C.green], [' main', C.violet], [' ❯ ', I], ['█', I]],
+	[['~/src/rexa', C.green], [' main', C.violet], [' ❯ ', I], ['█', I]],
 ];

@@ -61,7 +61,7 @@ export const Hero: React.FC = () => (
 		>
 			<div style={{position: 'absolute', left: 80, top: 150, width: 560}}>
 				<div style={{display: 'flex', alignItems: 'center'}}>
-					<div style={{fontSize: 112, fontWeight: 700, color: C.ink, letterSpacing: -2, lineHeight: 1}}>rexc</div>
+					<div style={{fontSize: 112, fontWeight: 700, color: C.ink, letterSpacing: -2, lineHeight: 1}}>rexa</div>
 					<div style={{width: 44, height: 92, background: C.accent, marginLeft: 8}} />
 				</div>
 				<div style={{fontSize: 38, fontWeight: 500, color: C.ink, marginTop: 30, lineHeight: 1.2}}>

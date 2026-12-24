@@ -141,7 +141,7 @@ export const Terminal: React.FC<TerminalProps> = ({lines, box, tab = 'claude', c
 				<ArrowBack color={C.ink} />
 			</div>
 			<div style={{width: 7, height: 7, borderRadius: 4, background: C.ok, marginLeft: 0}} />
-			<div style={{marginLeft: 9, fontSize: 17, fontWeight: 700, color: C.ink}}>rexc</div>
+			<div style={{marginLeft: 9, fontSize: 17, fontWeight: 700, color: C.ink}}>rexa</div>
 			<div style={{marginLeft: 9, fontSize: 15, color: C.muted}}>studio</div>
 			<div style={{flex: 1}} />
 			<div style={{width: 48, textAlign: 'center', fontSize: 22, color: C.ink, fontWeight: 700}}>⌘</div>

@@ -9,9 +9,9 @@ An Android client for the [Rex](https://rex.app) terminal multiplexer: your desk
 rexa is [DuJun](https://github.com/dujunily)'s own distribution of [rexc](https://github.com/Nam0101/rexc), built to be installed and used day to day: its own application id, its own icon, and the features below on top of upstream.
 
 <p align="center">
-  <a href="docs/media/rexc-intro.mp4"><img src="docs/media/rexc-intro.gif" alt="A 36-second tour of rexc: the inbox, answering an agent from a notification, the terminal, and adding a server by QR" width="100%"></a>
+  <a href="docs/media/rexc-intro.mp4"><img src="docs/media/rexc-intro.gif" alt="A 36-second tour of rexa: the inbox, answering an agent from a notification, the terminal, and adding a server by QR" width="100%"></a>
   <br>
-  <sub>A 36-second tour. Click it for the full-quality MP4.</sub>
+  <sub>A 36-second tour of rexa. Click it for the full-quality MP4.</sub>
 </p>
 
 ## What it does

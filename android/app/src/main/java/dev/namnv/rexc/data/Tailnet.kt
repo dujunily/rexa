@@ -252,8 +252,10 @@ class Tailnet @Inject constructor(
     const val CONTROL_URL = "control_url"
     const val STARTING_POLL_MS = 500L
     const val RUNNING_POLL_MS = 5_000L
+
     /** A node that fails to start is retried this soon (a network switch is usually the cause). */
     const val START_RETRY_MS = 3_000L
+
     /** A node not up this long after its start is restarted once; see poll(). */
     const val STUCK_RESTART_MS = 25_000L
     const val HOSTNAME_MAX = 32

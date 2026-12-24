@@ -380,7 +380,7 @@ private const val AGENT_OPEN_STEP_MS = 300L
  * waiting for its first message (a fresh agent's transcript does not exist yet), or its agent
  * never came up.
  */
-enum class PaneChatReady { OPENED, WAITING, NOT_AGENT }private const val DESKTOP_THEME_PREFS = "desktop_theme"
+enum class PaneChatReady { OPENED, WAITING, NOT_AGENT } private const val DESKTOP_THEME_PREFS = "desktop_theme"
 private const val UNREAD_PREFS = "unread_alerts"
 private const val UNREAD_KEY = "marks"
 

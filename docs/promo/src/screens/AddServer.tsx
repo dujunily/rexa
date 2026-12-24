@@ -106,17 +106,10 @@ export const AddServer: React.FC<{readonly address?: string; readonly name?: str
 					Tailnet name, host:port, or an https:// URL. Or scan the code from `rexc qr`.
 				</div>
 				<Field top={205} label="Name (optional)" value={name} focused caret={t % 1 < 0.55} />
-				<div style={{position: 'absolute', left: 20, top: 272, fontSize: 16, color: C.ink}}>Alerts in the background</div>
-				<div style={{position: 'absolute', left: 20, width: 300, top: 298, fontSize: 14, lineHeight: '24px', color: C.muted}}>
-					Keep this server connected while the app is away, behind a quiet notification, so a program that needs you can reach you.
-				</div>
-				<div style={{position: 'absolute', left: 339, top: 306, width: 52, height: 32, borderRadius: 16, background: C.accent}}>
-					<div style={{position: 'absolute', right: 4, top: 4, width: 24, height: 24, borderRadius: 12, background: '#fff'}} />
-				</div>
-				<div style={{position: 'absolute', left: 240, top: 389, width: 60, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'center', color: C.accent, fontSize: 15, fontWeight: 500}}>
+				<div style={{position: 'absolute', left: 240, top: 300, width: 60, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'center', color: C.accent, fontSize: 15, fontWeight: 500}}>
 					Cancel
 				</div>
-				<div style={{position: 'absolute', left: 313, top: 389, width: 78, height: 40, borderRadius: 20, background: C.accent, color: '#fff', fontSize: 15, fontWeight: 500, display: 'flex', alignItems: 'center', justifyContent: 'center'}}>
+				<div style={{position: 'absolute', left: 313, top: 300, width: 78, height: 40, borderRadius: 20, background: C.accent, color: '#fff', fontSize: 15, fontWeight: 500, display: 'flex', alignItems: 'center', justifyContent: 'center'}}>
 					Save
 				</div>
 			</div>

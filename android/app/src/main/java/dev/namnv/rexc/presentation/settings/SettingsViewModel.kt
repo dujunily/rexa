@@ -33,7 +33,11 @@ class SettingsViewModel @Inject constructor(
   }.stateIn(
     viewModelScope,
     WHILE_UI_SUBSCRIBED,
-    static.copy(settings = repo.settings.value, tailnet = tailnet.state.value, tailnetEnabled = tailnet.enabledFlow.value),
+    static.copy(
+      settings = repo.settings.value,
+      tailnet = tailnet.state.value,
+      tailnetEnabled = tailnet.enabledFlow.value,
+    ),
   )
 
   fun onEvent(event: SettingsUiEvent) {

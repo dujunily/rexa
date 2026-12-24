@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -86,6 +87,7 @@ internal fun QrScanDialog(onResult: (HostQr) -> Unit, onDismiss: () -> Unit) {
 }
 
 /** The live preview and the analyzer behind it; the first code that reads as a server wins. */
+@androidx.annotation.OptIn(ExperimentalGetImage::class)
 @Composable
 private fun CameraScanner(onResult: (HostQr) -> Unit) {
   val context = LocalContext.current

@@ -12,7 +12,7 @@ const Wordmark: React.FC<{readonly size: number; readonly letters?: number; read
 	const t = useSeconds();
 	return (
 		<div style={{display: 'flex', alignItems: 'center'}}>
-			<div style={{fontSize: size, fontWeight: 700, letterSpacing: -size * 0.02, lineHeight: 1}}>{'rexc'.slice(0, letters)}</div>
+			<div style={{fontSize: size, fontWeight: 700, letterSpacing: -size * 0.02, lineHeight: 1}}>{'rexa'.slice(0, letters)}</div>
 			<div
 				style={{
 					width: size * 0.36,
@@ -254,7 +254,7 @@ export const End: React.FC = () => {
 				<div style={{scale: String(iv(t, [0, 0.8], [0.92, 1])), opacity: iv(t, [0, 0.5], [0, 1])}}>
 					<Wordmark size={180} />
 				</div>
-				<div style={{fontFamily: MONO, fontSize: 44, color: '#d6e2ff', marginTop: 56, opacity: iv(t, [0.5, 1.0], [0, 1])}}>github.com/Nam0101/rexc</div>
+				<div style={{fontFamily: MONO, fontSize: 44, color: '#d6e2ff', marginTop: 56, opacity: iv(t, [0.5, 1.0], [0, 1])}}>github.com/dujunily/rexa</div>
 				<div style={{fontSize: 30, color: C.muted, marginTop: 22, opacity: iv(t, [0.8, 1.3], [0, 1])}}>Rust core · UniFFI · Jetpack Compose</div>
 			</AbsoluteFill>
 		</Backdrop>
