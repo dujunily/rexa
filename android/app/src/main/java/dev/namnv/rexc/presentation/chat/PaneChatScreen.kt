@@ -182,24 +182,29 @@ fun PaneChatScreen(
       // and the hidden history marker are not messages, and asking too early makes the reader
       // page from a window it has not settled yet.
       val hasMessages = model.items.any { it.kind != "note" && it.kind != "history" }
-      ChatTimeline(
-        items = model.items,
-        modifier = Modifier.weight(1f),
-        echoes = model.echoes,
-        working = working,
-        livePreview = model.livePreview,
-        cwd = model.cwd,
-        onRetry = onRetry,
-        header = if (older.end || !hasMessages) {
-          null
-        } else {
-          { OlderRow(loading = older.loading) }
-        },
-        onLoadOlder = onLoadOlder,
-        jump = TimelineJump(jumpTarget) { jumpTarget = null },
-      ) { EmptyPaneChat(opening = model.opening, pending = model.pending) }
-      // The running sub-agents sit under the conversation: a tap follows one in place.
-      if (subagents.isNotEmpty()) SubAgentStrip(subagents, onOpenSubagent)
+      Box(Modifier.weight(1f)) {
+        ChatTimeline(
+          items = model.items,
+          modifier = Modifier.fillMaxSize(),
+          echoes = model.echoes,
+          working = working,
+          livePreview = model.livePreview,
+          cwd = model.cwd,
+          onRetry = onRetry,
+          header = if (older.end || !hasMessages) {
+            null
+          } else {
+            { OlderRow(loading = older.loading) }
+          },
+          onLoadOlder = onLoadOlder,
+          jump = TimelineJump(jumpTarget) { jumpTarget = null },
+        ) { EmptyPaneChat(opening = model.opening, pending = model.pending) }
+        // The sub-agents float over the conversation's bottom edge rather than take a row of
+        // their own: a prompt that opens below covers them instead of pushing the list up.
+        if (subagents.isNotEmpty()) {
+          SubAgentStrip(subagents, onOpenSubagent, Modifier.align(Alignment.BottomStart))
+        }
+      }
       if (!readOnly) {
         // Nothing could be parsed as a dialog, but the pane is waiting on one: the generic keys
         // are still worth offering rather than a screen that looks idle.

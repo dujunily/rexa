@@ -42,6 +42,13 @@ rexa is [DuJun](https://github.com/dujunily)'s own distribution of [rexc](https:
 | <img src="docs/media/home.png" width="200" alt="Home: the Needs you inbox above each server's sessions"> | <img src="docs/media/terminal.png" width="200" alt="Terminal: Claude Code asking to edit Dock.kt, with the key dock"> | <img src="docs/media/alert.png" width="200" alt="Notification: replying to Claude from the shade"> | <img src="docs/media/add-server.png" width="200" alt="Add server sheet with the QR scan button"> |
 | Agents that need you, then every session | The desktop pane, with a dock for keys phones lack | Answer from the notification shade | Type an address or scan the desktop's code |
 
+## Following herdr-chat
+
+The pane conversation's shape — a message timeline that folds tool calls one per row, pages
+history in as you scroll back, and lists a card per running sub-agent that opens its own
+conversation — follows [herdr-chat](https://github.com/cobanov/herdrchat) (Apache-2.0), adapted
+to this client's protocol and the phone.
+
 ## How it's built
 
 ```text
