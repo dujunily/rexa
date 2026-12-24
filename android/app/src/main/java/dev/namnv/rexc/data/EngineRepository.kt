@@ -326,6 +326,10 @@ class EngineRepository @Inject constructor(
     PaneChatReady.NOT_AGENT
   }
 
+  /** Opens one sub-agent the pane's session spawned as its own read-only conversation. */
+  suspend fun openSubagentChat(hostId: String, sessionId: String, blockId: String, agentId: String): String =
+    call { openAgentChat(hostId, sessionId, blockId, agentId).paneChatId }
+
   /** Types a message straight into a pane — Enter included — without a pane chat behind it. */
   suspend fun quickSay(hostId: String, sessionId: String, blockId: String, text: String) =
     call { quickReply(hostId, sessionId, blockId, text, null, true) }

@@ -9,7 +9,9 @@
 // (`rexc-peek`, `rexc-peek-done`, `rexc-pane-ready`, `rexc-old`, `rexc-old-done`,
 // `rexc-old-empty`, `rexc-old-none`).
 //
-// Usage: node reader.js <label> <pid> <replayBytes>
+// Usage: node reader.js <label> <pid> <replayBytes> [agentId]
+// `label` is `rexc-pane` for a pane's session, or `rexc-agent` for one sub-agent the session
+// spawned: then <pid> is the Claude session id and [agentId] names its transcript file.
 'use strict';
 
 const fs = require('fs');
@@ -20,6 +22,7 @@ const home = os.homedir();
 const label = process.argv[2] || 'rexc-pane';
 const pid = process.argv[3] || '';
 const replayBytes = parseInt(process.argv[4] || '256000000', 10);
+const agentId = process.argv[5] || '';
 
 const FIELDS = ['type', 'uuid', 'timestamp', 'subtype', 'isSidechain', 'isMeta', 'isCompactSummary', 'promptSource', 'origin', 'promptId'];
 const QUEUE_FIELDS = ['type', 'operation', 'timestamp', 'content'];
@@ -309,7 +312,8 @@ function emit(raw) {
   const kind = obj.type;
   let result = null;
   if (kind === 'user' || kind === 'assistant') {
-    if (obj.isSidechain) return;
+    // Sub-agent transcripts are sidechain records end to end: only the sub-agent view keeps them.
+    if (obj.isSidechain && label !== 'rexc-agent') return;
     result = pick(obj, FIELDS);
     const content = (obj.message || {}).content;
     let kept = null;
@@ -414,16 +418,6 @@ function emit(raw) {
 // ---- the transcript: the pane's pid → its Claude session → its transcript ----
 
 function sessionTranscript() {
-  const j = path.join(home, '.claude', 'sessions', pid + '.json');
-  let info;
-  try {
-    info = JSON.parse(fs.readFileSync(j, 'utf8'));
-  } catch (e) {
-    fail('no-session');
-  }
-  let sid = info.sessionId;
-  if (!sid) fail('no-session-id');
-  statePath = path.join(home, '.claude', 'sessions', pid + '.rexc-page');
   const projects = path.join(home, '.claude', 'projects');
   const find = (id) => {
     let dirs;
@@ -444,6 +438,31 @@ function sessionTranscript() {
     }
     return newest ? newest.file : null;
   };
+  if (label === 'rexc-agent') {
+    // A sub-agent's transcript sits in its session's subagents directory; a spawn too fresh to
+    // have one is not readable yet.
+    const sid = pid;
+    const origin = find(sid);
+    if (!origin) return fail('no-transcript');
+    statePath = path.join(home, '.claude', 'sessions', sid + '.rexc-page-' + agentId);
+    const t = path.join(path.dirname(origin), sid, 'subagents', 'agent-' + agentId + '.jsonl');
+    try {
+      fs.statSync(t);
+    } catch (e) {
+      return fail('no-transcript');
+    }
+    return { sid: sid, transcript: t };
+  }
+  const j = path.join(home, '.claude', 'sessions', pid + '.json');
+  let info;
+  try {
+    info = JSON.parse(fs.readFileSync(j, 'utf8'));
+  } catch (e) {
+    fail('no-session');
+  }
+  let sid = info.sessionId;
+  if (!sid) fail('no-session-id');
+  statePath = path.join(home, '.claude', 'sessions', pid + '.rexc-page');
   let t = find(sid);
   if (!t) fail('no-transcript');
   // A session can continue in a new one (a parked job, or a long conversation moved on): its
@@ -478,6 +497,42 @@ function fail(code) {
   // The Unix reader waits for the engine to close the block instead of exiting.
   setInterval(() => {}, 1 << 30);
   return null;
+}
+
+// ---- the session's sub-agents ----
+
+// Where the session keeps its sub-agent transcripts, or null for a sub-agent reader.
+function agentsDirOf(file) {
+  const base = path.basename(file);
+  if (base.startsWith('agent-') && path.basename(path.dirname(file)) === 'subagents') return null;
+  return path.join(path.dirname(file), base.slice(0, -6), 'subagents');
+}
+
+// The session's sub-agents, oldest first, from their meta files.
+function scanAgents(dir) {
+  const out = [];
+  if (!dir) return out;
+  let names;
+  try {
+    names = fs.readdirSync(dir).sort();
+  } catch (e) {
+    return out;
+  }
+  for (const name of names) {
+    if (!name.startsWith('agent-') || !name.endsWith('.meta.json')) continue;
+    try {
+      const meta = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
+      out.push({
+        id: name.slice(6, -10),
+        description: String(meta.description || ''),
+        agentType: String(meta.agentType || ''),
+        finished: !!meta.finished,
+      });
+    } catch (e) {
+      // A meta file mid-write reads on the next beat.
+    }
+  }
+  return out;
 }
 
 // ---- modes ----
@@ -531,7 +586,15 @@ function tail(file, limit) {
     }
   }
   windowStart = base + 0;
+  // A reconnect replays the newest window, but the paging cursor must stay where the last page
+  // stopped: rewriting it here reset it to this window's start, and every "older" page then
+  // overlapped what the client already showed, so the history stopped loading. A cursor past
+  // the file (a continued transcript) is stale and gives way to the fresh window.
+  const prevCursor = readOffset();
   let lastPos = base;
+  const agentDir = agentsDirOf(file);
+  let seenAgents = null;
+  let agentBeat = 0;
   const pump = () => {
     for (;;) {
       // Process every complete line in the buffer.
@@ -563,13 +626,36 @@ function tail(file, limit) {
       }
       for (const entry of held) out(entry[0]);
       held = [];
-      writeOffset(windowStart);
+      // Keep the older of the two: a valid previous cursor is where the client's oldest
+      // message sits, and the pages must continue from there, not from the newer window this
+      // replay trimmed to.
+      let sizeNow = 0;
+      try {
+        sizeNow = fs.statSync(file).size;
+      } catch (e) {
+        sizeNow = 0;
+      }
+      let offset = windowStart;
+      if (prevCursor > 0 && prevCursor <= sizeNow && prevCursor < offset) offset = prevCursor;
+      writeOffset(offset);
       out(Buffer.from('rexc-pane-ready\n', 'utf8'));
       if (windowStart <= 0) out(Buffer.from('rexc-old-none\n', 'utf8'));
       ready = true;
     }
     // Live tail: the file may still be growing.
     setTimeout(() => {
+      // The session's sub-agents, once a second: a started or finished one is what the
+      // timeline's agent section follows.
+      const nowMs = Date.now();
+      if (agentDir && nowMs - agentBeat > 1000) {
+        agentBeat = nowMs;
+        const found = scanAgents(agentDir);
+        const encoded = JSON.stringify(found);
+        if (encoded !== seenAgents) {
+          seenAgents = encoded;
+          out(Buffer.from('rexc-agents:' + encoded + '\n', 'utf8'));
+        }
+      }
       let now;
       try {
         now = fs.statSync(file).size;

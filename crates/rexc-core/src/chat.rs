@@ -84,6 +84,20 @@ pub struct ChatAsk {
     pub description: Option<String>,
 }
 
+/// A sub-agent the session spawned (a Task/Agent tool call), as the host's subagent records
+/// describe it. The pane reader lists them oldest first; the timeline shows the running ones
+/// at its end and opens one on a tap.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AgentInfo {
+    /// The id the host files the sub-agent's transcript under (its `agent-<id>.jsonl`).
+    pub id: String,
+    /// What the call was told to do, in the words the transcript shows for the tool call.
+    pub description: String,
+    /// The sub-agent kind (`general-purpose`, `Explore`, …), for the card's second line.
+    pub agent_type: String,
+    pub finished: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ChatState {
     pub phase: ChatPhase,
@@ -93,6 +107,8 @@ pub struct ChatState {
     pub effort: Option<String>,
     /// The approval to show; the host lists the count, this is the one asked for most recently.
     pub pending: Option<ChatAsk>,
+    /// The session's sub-agents, oldest first; empty until the reader reports any.
+    pub agents: Vec<AgentInfo>,
 }
 
 /// What one record changes, as the UI applies it: replace or append `upsert` by id, drop

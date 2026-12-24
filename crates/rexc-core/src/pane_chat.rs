@@ -78,6 +78,11 @@ const READY: &str = "rexc-pane-ready";
 /// desktop app: the colors the desktop is wearing right now.
 const THEME: &str = "rexc-pane-theme:";
 
+/// The line the reader prints when the session's sub-agents change, carrying them as a JSON
+/// array ({id, description, agentType, finished}). The timeline lists the running ones at its
+/// end; a tap opens the sub-agent's transcript through its own reader (`rexc-agent` mode).
+const AGENTS: &str = "rexc-agents:";
+
 /// The reader's marks around a page of earlier messages, and its word when there are none.
 const OLD: &str = "rexc-old";
 const OLD_DONE: &str = "rexc-old-done";
@@ -114,16 +119,24 @@ const GO: &str = "rexc-go\n";
 /// without it every reconnect would carry the terminal's whole scrollback as a snapshot.
 /// It also keeps the server from holding megabytes of output nobody reads.
 const READER: &str = r#"h=$HOME
-j=$h/.claude/sessions/$1.json
-if [ ! -r "$j" ]; then printf 'rexc-pane-fail:no-session\r\n'; exec sleep 300; fi
-sid=$(sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p' "$j")
-if [ -z "$sid" ]; then printf 'rexc-pane-fail:no-session-id\r\n'; exec sleep 300; fi
+# Two modes share this script. `rexc-pane <pid> <bytes>` follows a pane's session, found through
+# the pid's sessions record; `rexc-agent <session-id> <bytes> <agent-id>` follows one sub-agent
+# the session spawned, found in the session's subagents directory. Both speak the same marks.
+if [ "$0" = rexc-agent ]; then
+  sid=$1
+else
+  j=$h/.claude/sessions/$1.json
+  if [ ! -r "$j" ]; then printf 'rexc-pane-fail:no-session\r\n'; exec sleep 300; fi
+  sid=$(sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p' "$j")
+  if [ -z "$sid" ]; then printf 'rexc-pane-fail:no-session-id\r\n'; exec sleep 300; fi
+fi
 t=
 for f in "$h"/.claude/projects/*/"$sid".jsonl; do
   [ -f "$f" ] || continue
   if [ -z "$t" ] || [ "$f" -nt "$t" ]; then t=$f; fi
 done
 if [ -z "$t" ]; then printf 'rexc-pane-fail:no-transcript\r\n'; exec sleep 300; fi
+if [ "$0" != rexc-agent ]; then
 # A session can continue in a new one (a parked job, or a long conversation moved on): its
 # transcript ends with a "continued-in" record and the new session's transcript carries the
 # whole history over. Following the chain keeps the conversation whole past that point; the
@@ -140,10 +153,20 @@ while [ "$n" -lt 8 ]; do
   [ -z "$nt" ] && break
   sid=$nx; t=$nt; n=$((n+1))
 done
+else
+  # A sub-agent's transcript sits in its session's subagents directory; a spawn too fresh to
+  # have one is not readable yet.
+  t=$(dirname "$t")/"$sid"/subagents/"agent-$3".jsonl
+  if [ ! -r "$t" ]; then printf 'rexc-pane-fail:no-transcript\r\n'; exec sleep 300; fi
+fi
 compact() {
-python3 - "$1" "$2" "$3" "$4" <<'PY'
+python3 - "$1" "$2" "$3" "$4" "$5" <<'PY'
 import json, os, re, sys, time
 from collections import deque
+
+# A sub-agent reader (label `rexc-agent`) keeps the sidechain records it follows; everywhere
+# else they are the nested transcripts the main timeline must not repeat.
+AGENT = len(sys.argv) > 5 and sys.argv[5] == 'rexc-agent'
 
 FIELDS = ('type', 'uuid', 'timestamp', 'subtype', 'isSidechain', 'isMeta', 'isCompactSummary',
           'promptSource', 'origin', 'promptId')
@@ -402,7 +425,7 @@ def emit(raw):
     kind = obj.get('type')
     out = None
     if kind in ('user', 'assistant'):
-        if obj.get('isSidechain'):
+        if obj.get('isSidechain') and not AGENT:
             return
         out = {k: obj[k] for k in FIELDS if k in obj}
         content = (obj.get('message') or {}).get('content')
@@ -663,8 +686,43 @@ def peek(path):
         sys.stdout.buffer.write(data)
     sys.stdout.buffer.flush()
 
+def agents_dir_of(path):
+    """Where the session keeps its sub-agent transcripts, or None for a sub-agent reader."""
+    base = os.path.basename(path)
+    if base.startswith('agent-') and os.path.basename(os.path.dirname(path)) == 'subagents':
+        return None
+    return os.path.join(os.path.dirname(path), base[:-6], 'subagents')
+
+def scan_agents(directory):
+    """The session's sub-agents, oldest first, from their meta files."""
+    out = []
+    if not directory:
+        return out
+    try:
+        names = sorted(os.listdir(directory))
+    except OSError:
+        return out
+    for name in names:
+        if not (name.startswith('agent-') and name.endswith('.meta.json')):
+            continue
+        try:
+            with open(os.path.join(directory, name), 'rb') as meta_file:
+                meta = json.load(meta_file)
+        except Exception:
+            continue
+        out.append({
+            'id': name[6:-10],
+            'description': str(meta.get('description') or ''),
+            'agentType': str(meta.get('agentType') or ''),
+            'finished': bool(meta.get('finished')),
+        })
+    return out
+
 def tail(path, limit):
     global ready
+    adir = agents_dir_of(path)
+    agents = None
+    beat = 0.0
     path = sys.argv[1]
     limit = int(sys.argv[2])
     f = open(path, 'rb')
@@ -674,6 +732,12 @@ def tail(path, limit):
     if start > 0:
         f.readline()
     window_start[0] = f.tell()
+    # A reconnect replays the newest window, but the paging cursor must stay where the last
+    # page stopped: rewriting it here reset it to this window's start, and every "older" page
+    # then overlapped what the client already showed — six overlapping pages and the history
+    # stopped loading. A cursor pointing past the file (a continued transcript, or a rewritten
+    # one) is stale and gives way to the fresh window.
+    prev = read_offset()
     buf = b''
     while True:
         chunk = f.read(65536)
@@ -701,7 +765,17 @@ def tail(path, limit):
                         window_start[0] = gone[3]
                     sys.stdout.buffer.write(trimmed_note())
                 sys.stdout.buffer.write(b''.join(entry[0] for entry in held))
-                write_offset(window_start[0])
+                # Keep the older of the two: a valid previous cursor is where the client's
+                # oldest message sits, and the pages must continue from there, not from the
+                # newer window this replay trimmed to.
+                try:
+                    size_now = os.path.getsize(path)
+                except OSError:
+                    size_now = 0
+                offset = window_start[0]
+                if 0 < prev <= size_now and prev < offset:
+                    offset = prev
+                write_offset(offset)
                 held.clear()
                 sys.stdout.buffer.write(b'rexc-pane-ready\n')
                 if window_start[0] <= 0:
@@ -709,6 +783,17 @@ def tail(path, limit):
                     sys.stdout.buffer.write(b'rexc-old-none\n')
                 sys.stdout.buffer.flush()
                 ready = True
+            # The session's sub-agents, once a second: a started or finished one is what the
+            # timeline's agent section follows. A sub-agent reader (path inside `subagents/`)
+            # does not report them itself.
+            now = time.time()
+            if adir and now - beat > 1.0:
+                beat = now
+                found = scan_agents(adir)
+                if found != agents:
+                    agents = found
+                    sys.stdout.buffer.write(b'rexc-agents:' + json.dumps(found, ensure_ascii=False, separators=(',', ':')).encode() + b'\n')
+                    sys.stdout.buffer.flush()
             time.sleep(0.2)
             try:
                 if os.path.getsize(path) < f.tell():
@@ -854,6 +939,7 @@ PYT
 fi
 tp=
 state=$h/.claude/sessions/$1.rexc-page
+if [ "$0" = rexc-agent ]; then state=$state-$3; fi
 while IFS= read -r cmd; do
   case "$cmd" in
     rexc-go*)
@@ -866,9 +952,9 @@ while IFS= read -r cmd; do
         # The newest screen first: it crosses the link in one piece and the timeline has
         # something to show while the page behind it is still being read on the host.
         printf 'rexc-peek\r\n'
-        compact "$t" "$2" "peek" "$state"
+        compact "$t" "$2" "peek" "$state" "$0"
         printf 'rexc-peek-done\r\n'
-        compact "$t" "$2" "tail" "$state" & tp=$!
+        compact "$t" "$2" "tail" "$state" "$0" & tp=$!
       else
         tail -c "$2" -F "$t" | grep --line-buffered -E '"type":"(user|assistant|system|queue-operation|attachment)"' | grep --line-buffered -v '"type":"tool_result"' & tp=$!
       fi
@@ -878,7 +964,7 @@ while IFS= read -r cmd; do
       # count the client names (`rexc-more 200`).
       printf 'rexc-old\r\n'
       if command -v python3 >/dev/null 2>&1; then
-        compact "$t" "${cmd#rexc-more }" "older" "$state"
+        compact "$t" "${cmd#rexc-more }" "older" "$state" "$0"
       else
         printf 'rexc-old-empty\r\n'
       fi
@@ -910,6 +996,8 @@ pub struct PaneChat {
     pub session_id: String,
     /// The pane being read, and the detached block that reads it.
     pub block_id: String,
+    /// The sub-agent this chat follows, when it is one: the id its transcript is filed under.
+    pub agent: Option<String>,
     pub reader_block_id: String,
     /// Whether the reader compacts on the host and marks the end of its first replay; only then
     /// does the engine hold the replay back to apply it in one batch.
@@ -927,13 +1015,14 @@ pub struct PaneChat {
 
 impl PaneChat {
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn spawn(id: String, host: Arc<HostHandle>, session_id: &str, block_id: &str, reader_block_id: &str, cwd: &str, compact: bool, ticket: String, ws: rexc_client::endpoint::Ws, notifier: Notifier, handle: &tokio::runtime::Handle) -> Arc<Self> {
+    pub(crate) fn spawn(id: String, host: Arc<HostHandle>, session_id: &str, block_id: &str, agent: Option<&str>, reader_block_id: &str, cwd: &str, compact: bool, ticket: String, ws: rexc_client::endpoint::Ws, notifier: Notifier, handle: &tokio::runtime::Handle) -> Arc<Self> {
         let (stop, stopped) = mpsc::unbounded_channel();
         let chat = Arc::new(Self {
             id,
             host,
             session_id: session_id.to_string(),
             block_id: block_id.to_string(),
+            agent: agent.map(str::to_string),
             reader_block_id: reader_block_id.to_string(),
             compact,
             inner: Mutex::new(Inner { state: ChatState { cwd: cwd.to_string(), ..Default::default() }, ..Default::default() }),
@@ -1043,6 +1132,33 @@ impl PaneChat {
     fn emit_state(&self) {
         let state = self.inner.lock().state.clone();
         self.emit(Vec::new(), Vec::new(), Some(state));
+    }
+
+    /// The session's sub-agents as the reader last listed them. A change re-sends the state,
+    /// which is how the timeline's agent section learns one started or came back finished.
+    fn set_agents(&self, json: &str) {
+        let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(json) else { return };
+        let agents: Vec<crate::AgentInfo> = list
+            .iter()
+            .map(|v| crate::AgentInfo {
+                id: v["id"].as_str().unwrap_or_default().to_string(),
+                description: v["description"].as_str().unwrap_or_default().to_string(),
+                agent_type: v["agentType"].as_str().unwrap_or_default().to_string(),
+                finished: v["finished"].as_bool().unwrap_or(false),
+            })
+            .collect();
+        let changed = {
+            let mut inner = self.inner.lock();
+            if inner.state.agents == agents {
+                false
+            } else {
+                inner.state.agents = agents;
+                true
+            }
+        };
+        if changed {
+            self.emit_state();
+        }
     }
 
     /// Takes the model and effort an assistant turn reported, and tells the UI when either
@@ -1262,6 +1378,18 @@ fn trim_items(items: &mut Vec<ChatItem>, dropped: &mut Vec<String>) {
 /// data WebSocket already up — its hello carries the ticket, so the handshake does not wait for
 /// it, and opening a pane on a relayed link saves one of its round trips.
 pub(crate) async fn open(host: &HostHandle, session_id: &str, block_id: &str) -> Result<(String, String, String, bool, rexc_client::endpoint::Ws)> {
+    open_mode(host, session_id, block_id, None).await
+}
+
+/// Open a reader over one sub-agent the pane's session spawned. The pane's block is still the
+/// anchor (it names the host side's home and platform); the reader follows
+/// `subagents/agent-<id>.jsonl` instead of the session's transcript. The returned block id is
+/// the sub-agent reader's.
+pub(crate) async fn open_agent(host: &HostHandle, session_id: &str, block_id: &str, agent_id: &str) -> Result<(String, String, String, bool, rexc_client::endpoint::Ws)> {
+    open_mode(host, session_id, block_id, Some(agent_id)).await
+}
+
+async fn open_mode(host: &HostHandle, session_id: &str, block_id: &str, agent: Option<&str>) -> Result<(String, String, String, bool, rexc_client::endpoint::Ws)> {
     let control = wait_for_control(host, OPEN_TIMEOUT).await?;
     // The data connection needs an explicit attach; the host attaches every session when it
     // connects, but one made since then may be missing. The attach and the process read do
@@ -1283,11 +1411,17 @@ pub(crate) async fn open(host: &HostHandle, session_id: &str, block_id: &str) ->
     let command = if is_windows_path(home) || is_windows_path(&cwd) {
         let reader = install_windows_reader(&control, session_id, home).await?;
         tracing::info!("pane chat open {session_id}/{block_id}: Windows reader at {reader}");
-        json!(["node", reader, "rexc-pane", pid.to_string(), REPLAY_BYTES.to_string()])
+        match agent {
+            Some(agent_id) => json!(["node", reader, "rexc-agent", session_id, REPLAY_BYTES.to_string(), agent_id]),
+            None => json!(["node", reader, "rexc-pane", pid.to_string(), REPLAY_BYTES.to_string()]),
+        }
     } else {
-        json!(["/bin/sh", "-c", READER, "rexc-pane", pid.to_string(), REPLAY_BYTES.to_string()])
+        match agent {
+            Some(agent_id) => json!(["/bin/sh", "-c", READER, "rexc-agent", session_id, REPLAY_BYTES.to_string(), agent_id]),
+            None => json!(["/bin/sh", "-c", READER, "rexc-pane", pid.to_string(), REPLAY_BYTES.to_string()]),
+        }
     };
-    tracing::info!("pane chat open {session_id}/{block_id}");
+    tracing::info!("pane chat open {session_id}/{block_id}{}", agent.map(|a| format!(" agent {a}")).unwrap_or_default());
     let payload = json!({
         "session_id": session_id,
         "flavor": SHELL_FLAVOR,
@@ -1742,6 +1876,10 @@ async fn handle_event(pane: &PaneChat, event: DataEvent, lines: &mut Lines, repl
                 let text = line.trim();
                 if let Some(json) = text.strip_prefix(THEME) {
                     note_reader_theme(pane, json);
+                    continue;
+                }
+                if let Some(json) = text.strip_prefix(AGENTS) {
+                    pane.set_agents(json);
                     continue;
                 }
                 match text {
@@ -2916,13 +3054,20 @@ mod tests {
         assert!(READER.contains("rexc-old"));
         assert!(READER.contains("rexc-old-empty"));
         assert!(READER.contains("rexc-page"), "the window start is kept for the next page");
-        assert!(READER.contains(r#"python3 - "$1" "$2" "$3" "$4""#), "the mode and the window state reach the compactor");
+        assert!(READER.contains(r#"python3 - "$1" "$2" "$3" "$4" "$5""#), "the mode, the window state and the reader label reach the compactor");
+        // The session's sub-agents are listed as they start and finish, and one can be followed
+        // through its own reader mode.
+        assert!(READER.contains("rexc-agents:"));
+        assert!(READER.contains("rexc-agent"));
+        assert!(READER.contains("subagents/\"agent-$3\".jsonl"));
+        // A reconnect replays the newest window but keeps the paging cursor where it stopped.
+        assert!(READER.contains("prev = read_offset()"));
         // The first window is a fixed number of transcript lines, as herdr-chat opens a
         // thread; the rest pages in as the person scrolls up.
         assert!(READER.contains(r#"compact "$t" "$2" "tail" "$state""#));
         assert!(READER.contains("REPLAY_ITEMS = 300"));
         // The newest screen is written before the page, so a slow link shows something at once.
-        assert!(READER.contains(r#"compact "$t" "$2" "peek" "$state""#));
+        assert!(READER.contains(r#"compact "$t" "$2" "peek" "$state" "$0""#));
         assert!(READER.contains("rexc-peek"));
         assert!(READER.contains("rexc-peek-done"));
         // The peek is counted in rendered rows: the whole last turn, then at least a screen

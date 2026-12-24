@@ -41,4 +41,11 @@ data class PaneChat(
   val sessionLabel: String = "",
   /** The tab (window) the pane sits in; the switcher offers the other panes of the same tab. */
   val windowId: String = "",
+  /**
+   * When set, the page follows one sub-agent the pane's session spawned instead of the pane:
+   * its conversation, read-only. The pane's own fields still name the anchor.
+   */
+  val agentId: String = "",
+  /** What that sub-agent was told to do, for the top bar. */
+  val agentTitle: String = "",
 ) : NavKey

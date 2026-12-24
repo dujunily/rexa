@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import uniffi.rexc_ffi.AgentInfo as FfiAgentInfo
 import uniffi.rexc_ffi.ChatItem as FfiChatItem
 import uniffi.rexc_ffi.ChatPhase as FfiChatPhase
 import uniffi.rexc_ffi.Event
@@ -65,7 +66,11 @@ class PaneChatController(private val repo: EngineRepository, private val key: Pa
   }
 
   private suspend fun open(): String? = try {
-    repo.call { openPaneChat(key.hostId, key.sessionId, key.blockId).paneChatId }
+    if (agentId() != null) {
+      openAgent()
+    } else {
+      repo.call { openPaneChat(key.hostId, key.sessionId, key.blockId).paneChatId }
+    }
   } catch (_: RexcException.NoTranscript) {
     _model.update { it.copy(pending = true) }
     null
@@ -73,6 +78,14 @@ class PaneChatController(private val repo: EngineRepository, private val key: Pa
     _model.update { it.copy(pending = false) }
     fail(e.message ?: "Couldn't open the pane's conversation")
     null
+  }
+
+  /** The sub-agent this page follows, when it is one: its view is read-only. */
+  private fun agentId(): String? = key.agentId.takeIf { it.isNotBlank() }
+
+  private suspend fun openAgent(): String? {
+    val agent = agentId() ?: return null
+    return repo.openSubagentChat(key.hostId, key.sessionId, key.blockId, agent)
   }
 
   /** Waits for a nudge (a message just went out) or the heartbeat, so a desktop-typed first
@@ -110,6 +123,7 @@ class PaneChatController(private val repo: EngineRepository, private val key: Pa
         model = state?.model?.takeIf { it.isNotBlank() } ?: model.model,
         effort = state?.effort?.takeIf { it.isNotBlank() } ?: model.effort,
         busy = phase == ChatPhase.WORKING,
+        agents = state?.agents?.map(FfiAgentInfo::toUi) ?: model.agents,
       )
     }
   }
@@ -146,6 +160,7 @@ class PaneChatController(private val repo: EngineRepository, private val key: Pa
         model = state?.model?.takeIf { it.isNotBlank() } ?: model.model,
         effort = state?.effort?.takeIf { it.isNotBlank() } ?: model.effort,
         busy = phase == ChatPhase.WORKING,
+        agents = state?.agents?.map(FfiAgentInfo::toUi) ?: model.agents,
         // Events flowing again are the best proof the pane is still readable.
         notice = null,
       )
@@ -168,16 +183,21 @@ class PaneChatController(private val repo: EngineRepository, private val key: Pa
   /** Types a message into the pane, Enter included. False when it could not go. */
   suspend fun say(text: String): Boolean {
     val id = paneChatId
-    // Waiting for a first message: there is no reader to send through, so it is typed
-    // straight into the pane — which is what creates the transcript being waited for.
-    if (id == null) return if (_model.value.pending) type(text) else false
-    return try {
-      repo.call { paneChatSend(id, text) }
-      _model.update { it.copy(notice = null) }
-      true
-    } catch (e: RexcException) {
-      fail(e.message ?: "Couldn't type into the pane")
-      false
+    return when {
+      // A sub-agent's conversation is read-only: only the pane itself takes messages.
+      agentId() != null -> false
+      // Waiting for a first message: there is no reader to send through, so it is typed
+      // straight into the pane — which is what creates the transcript being waited for.
+      id == null -> _model.value.pending && type(text)
+      else ->
+        try {
+          repo.call { paneChatSend(id, text) }
+          _model.update { it.copy(notice = null) }
+          true
+        } catch (e: RexcException) {
+          fail(e.message ?: "Couldn't type into the pane")
+          false
+        }
     }
   }
 
@@ -213,6 +233,8 @@ class PaneChatController(private val repo: EngineRepository, private val key: Pa
 
   private fun fail(message: String) = _model.update { it.copy(notice = message) }
 }
+
+private fun FfiAgentInfo.toUi(): ChatAgent = ChatAgent(id, description, agentType, finished)
 
 private fun FfiChatPhase.toUi(): ChatPhase = when (this) {
   FfiChatPhase.IDLE -> ChatPhase.IDLE

@@ -31,7 +31,7 @@ pub use rexc_proto::model::{ProgramState, ProgramStatus};
 pub use rexc_term::{Cursor, CursorStyle, Frame, Highlight, KeyMods, Match, MouseButton, Prediction, Rgb, Row, Run, Scrollbar, Terminal, Theme, Underline, themes};
 
 use host::{HostCmd, HostHandle};
-pub use chat::{ChatAsk, ChatImage, ChatItem, ChatPhase, ChatState};
+pub use chat::{AgentInfo, ChatAsk, ChatImage, ChatItem, ChatPhase, ChatState};
 pub use model::{BlockState, HostState, HostStatus, InboxItem, PaneInfo, SessionState, WindowState};
 use notify::Notifier;
 pub use pane_prompt::{PanePrompt, PanePromptDetails, PanePromptKind, PanePromptOption};
@@ -669,7 +669,23 @@ impl Engine {
     /// already open returns its id, and one whose reader exited is replaced. The pane itself
     /// is not touched, so the desktop keeps showing it as it was.
     pub fn open_pane_chat(&self, host_id: &str, session_id: &str, block_id: &str) -> Result<String> {
-        let open = self.pane_chats.lock().values().find(|p| p.host.id == host_id && p.session_id == session_id && p.block_id == block_id).map(|p| (p.id.clone(), p.ended()));
+        self.open_pane_chat_mode(host_id, session_id, block_id, None)
+    }
+
+    /// Open one sub-agent the pane's session spawned, as its own conversation: the reader
+    /// follows `subagents/agent-<id>.jsonl`. The pane is the anchor (its host and platform)
+    /// and nothing is typed into it — the sub-agent view is read-only.
+    pub fn open_agent_chat(&self, host_id: &str, session_id: &str, block_id: &str, agent_id: &str) -> Result<String> {
+        self.open_pane_chat_mode(host_id, session_id, block_id, Some(agent_id))
+    }
+
+    fn open_pane_chat_mode(&self, host_id: &str, session_id: &str, block_id: &str, agent: Option<&str>) -> Result<String> {
+        let open = self
+            .pane_chats
+            .lock()
+            .values()
+            .find(|p| p.host.id == host_id && p.session_id == session_id && p.block_id == block_id && p.agent.as_deref() == agent)
+            .map(|p| (p.id.clone(), p.ended()));
         match open {
             Some((id, false)) => {
                 // The screen is back: a turn ending under it must not also raise a notification.
@@ -691,9 +707,13 @@ impl Engine {
         if host.control().is_none() {
             host.send(HostCmd::Connect);
         }
-        let (reader_block_id, ticket, cwd, compact, ws) = self.block_on(pane_chat::open(&host, session_id, block_id))?;
+        let opened = match agent {
+            Some(agent_id) => self.block_on(pane_chat::open_agent(&host, session_id, block_id, agent_id))?,
+            None => self.block_on(pane_chat::open(&host, session_id, block_id))?,
+        };
+        let (reader_block_id, ticket, cwd, compact, ws) = opened;
         let id = store::new_id("pane");
-        let pane = pane_chat::PaneChat::spawn(id.clone(), host, session_id, block_id, &reader_block_id, &cwd, compact, ticket, ws, self.notifier.clone(), self.runtime.handle());
+        let pane = pane_chat::PaneChat::spawn(id.clone(), host, session_id, block_id, agent, &reader_block_id, &cwd, compact, ticket, ws, self.notifier.clone(), self.runtime.handle());
         self.pane_chats.lock().insert(id.clone(), pane);
         Ok(id)
     }

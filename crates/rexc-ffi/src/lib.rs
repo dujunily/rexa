@@ -441,6 +441,23 @@ impl From<core::ChatAsk> for ChatAsk {
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct AgentInfo {
+    /// The id the host files the sub-agent's transcript under.
+    pub id: String,
+    /// What the sub-agent was told to do.
+    pub description: String,
+    /// The sub-agent kind (`general-purpose`, `Explore`, …).
+    pub agent_type: String,
+    pub finished: bool,
+}
+
+impl From<core::AgentInfo> for AgentInfo {
+    fn from(a: core::AgentInfo) -> Self {
+        Self { id: a.id, description: a.description, agent_type: a.agent_type, finished: a.finished }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ChatState {
     pub phase: ChatPhase,
     pub cwd: String,
@@ -449,11 +466,13 @@ pub struct ChatState {
     pub effort: Option<String>,
     /// The approval to show, when one waits.
     pub pending: Option<ChatAsk>,
+    /// The session's sub-agents, oldest first; the pane timeline lists them at its end.
+    pub agents: Vec<AgentInfo>,
 }
 
 impl From<core::ChatState> for ChatState {
     fn from(s: core::ChatState) -> Self {
-        Self { phase: s.phase.into(), cwd: s.cwd, model: s.model, effort: s.effort, pending: s.pending.map(Into::into) }
+        Self { phase: s.phase.into(), cwd: s.cwd, model: s.model, effort: s.effort, pending: s.pending.map(Into::into), agents: s.agents.into_iter().map(Into::into).collect() }
     }
 }
 
@@ -1226,6 +1245,13 @@ impl Rexc {
     /// `NotAnAgent` when the pane runs no Claude Code session.
     pub fn open_pane_chat(&self, host_id: String, session_id: String, block_id: String) -> Result<PaneChatHandle> {
         Ok(PaneChatHandle { pane_chat_id: self.engine.open_pane_chat(&host_id, &session_id, &block_id)? })
+    }
+
+    /// Open one sub-agent the pane's session spawned, as its own read-only conversation.
+    /// `agent_id` is what the timeline's agent section carries; the chat's block is the
+    /// sub-agent reader's own.
+    pub fn open_agent_chat(&self, host_id: String, session_id: String, block_id: String, agent_id: String) -> Result<PaneChatHandle> {
+        Ok(PaneChatHandle { pane_chat_id: self.engine.open_agent_chat(&host_id, &session_id, &block_id, &agent_id)? })
     }
     /// Load one page of earlier messages into a pane chat; they arrive as a PaneChat event.
     pub fn pane_chat_more(&self, pane_chat_id: String) -> Result<bool> {

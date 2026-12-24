@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -130,6 +131,11 @@ fun PaneChatScreen(
   /** The other agents working or waiting right now, for the switcher's second section. */
   agents: ImmutableList<AgentSwitch> = persistentListOf(),
   onOpenAgent: (AgentSwitch) -> Unit = {},
+  /** The session's sub-agents, listed under the timeline; a tap opens one, read-only. */
+  subagents: List<ChatAgent> = emptyList(),
+  onOpenSubagent: (ChatAgent) -> Unit = {},
+  /** A sub-agent's conversation is read-only: the composer and the prompt bar are not shown. */
+  readOnly: Boolean = false,
   onSend: (String) -> Unit,
   onComposerChange: (String) -> Unit,
   onRetry: (ChatEcho) -> Unit = {},
@@ -193,21 +199,27 @@ fun PaneChatScreen(
         onLoadOlder = onLoadOlder,
         jump = TimelineJump(jumpTarget) { jumpTarget = null },
       ) { EmptyPaneChat(opening = model.opening, pending = model.pending) }
-      // Nothing could be parsed as a dialog, but the pane is waiting on one: the generic keys
-      // are still worth offering rather than a screen that looks idle.
-      if (prompt.view == null && status?.state == ProgramState.BLOCKED) {
-        PanePromptFallback(pending = prompt.pending, onKeys = onKeys)
+      // The running sub-agents sit under the conversation: a tap follows one in place.
+      if (subagents.isNotEmpty()) SubAgentStrip(subagents, onOpenSubagent)
+      if (!readOnly) {
+        // Nothing could be parsed as a dialog, but the pane is waiting on one: the generic keys
+        // are still worth offering rather than a screen that looks idle.
+        if (prompt.view == null && status?.state == ProgramState.BLOCKED) {
+          PanePromptFallback(pending = prompt.pending, onKeys = onKeys)
+        }
+        PanePromptBar(prompt)
+        // The bar already carries the notice while a prompt is up; one copy is enough.
+        if (prompt.view == null) model.notice?.let { NoticeLine(it) }
+        ChatComposer(
+          text = model.composerText,
+          placeholder = "Type into the pane…",
+          onChange = onComposerChange,
+          onSend = { onSend(model.composerText) },
+          images = images,
+        )
+      } else {
+        model.notice?.let { NoticeLine(it) }
       }
-      PanePromptBar(prompt)
-      // The bar already carries the notice while a prompt is up; one copy is enough.
-      if (prompt.view == null) model.notice?.let { NoticeLine(it) }
-      ChatComposer(
-        text = model.composerText,
-        placeholder = "Type into the pane…",
-        onChange = onComposerChange,
-        onSend = { onSend(model.composerText) },
-        images = images,
-      )
     }
   }
   PaneChatSwitcher(
@@ -219,6 +231,53 @@ fun PaneChatScreen(
     onOpenAgent = onOpenAgent,
     onJump = { jumpTarget = it },
   )
+}
+
+/**
+ * The session's sub-agents, under the conversation: what each was told to do, a dot while it
+ * runs. A tap opens that sub-agent's own conversation; the strip scrolls sideways when the
+ * session spawned many.
+ */
+@Composable
+private fun SubAgentStrip(agents: List<ChatAgent>, onOpen: (ChatAgent) -> Unit) {
+  // Running first: the finished ones stay for a while as a record of what ran.
+  val ordered = remember(agents) { agents.sortedBy { it.finished } }
+  LazyRow(
+    modifier = Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = Space.xs),
+    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(Space.xs),
+  ) {
+    items(ordered, key = { it.id }) { agent ->
+      Row(
+        Modifier
+          .clip(RoundedCornerShape(Radius.chip))
+          .background(Colors.surface)
+          .border(Dp.Hairline, Colors.line, RoundedCornerShape(Radius.chip))
+          .clickable { onOpen(agent) }
+          .padding(horizontal = Space.s, vertical = Space.xs),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Box(Modifier.size(7.dp).clip(CircleShape).background(if (agent.finished) Colors.muted else Colors.accent))
+        Column(Modifier.padding(start = Space.xs)) {
+          Text(
+            agent.description.ifBlank { agent.agentType.ifBlank { "Sub-agent" } },
+            color = Colors.ink,
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          if (agent.agentType.isNotBlank()) {
+            Text(
+              if (agent.finished) "${agent.agentType} · done" else "${agent.agentType} · running",
+              color = Colors.muted,
+              fontSize = 11.sp,
+              fontFamily = MonoFamily,
+              maxLines = 1,
+            )
+          }
+        }
+      }
+    }
+  }
 }
 
 /** The person's own messages in this conversation, newest first: the switcher's third section. */

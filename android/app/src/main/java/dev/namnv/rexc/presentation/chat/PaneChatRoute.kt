@@ -40,8 +40,17 @@ fun PaneChatRoute(
   LaunchedEffect(viewModel) { viewModel.pollPrompt() }
   PaneChatScreen(
     model = model,
-    title = key.blockLabel.ifBlank { key.blockId.takeLast(BLOCK_TAIL) },
+    title = if (key.agentId.isNotBlank()) {
+      key.agentTitle.ifBlank {
+        "Sub-agent"
+      }
+    } else {
+      key.blockLabel.ifBlank { key.blockId.takeLast(BLOCK_TAIL) }
+    },
     session = key.sessionLabel,
+    readOnly = key.agentId.isNotBlank(),
+    subagents = model.agents,
+    onOpenSubagent = { agent -> onOpenAgent(key.copy(agentId = agent.id, agentTitle = agent.description)) },
     status = status,
     working = working,
     older = older,

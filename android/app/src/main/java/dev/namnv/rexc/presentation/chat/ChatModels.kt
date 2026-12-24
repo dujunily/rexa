@@ -79,6 +79,21 @@ data class ChatEcho(
 @Immutable
 data class ChatAsk(val id: String, val tool: String, val inputJson: String, val description: String? = null)
 
+/**
+ * One sub-agent the session spawned (a Task/Agent call). The timeline lists them at its
+ * bottom; tapping one opens its own conversation, read-only.
+ */
+@Immutable
+data class ChatAgent(
+  /** The id the host files the sub-agent's transcript under. */
+  val id: String,
+  /** What the sub-agent was told to do. */
+  val description: String,
+  /** The sub-agent kind (`general-purpose`, `Explore`, …). */
+  val agentType: String = "",
+  val finished: Boolean = false,
+)
+
 /** What [ChatScreen] draws, owned by [ChatViewModel]. */
 @Immutable
 data class ChatUiModel(
@@ -108,4 +123,6 @@ data class ChatUiModel(
   val livePreview: String? = null,
   /** Messages sent from here whose transcript lines have not landed yet. */
   val echoes: List<ChatEcho> = emptyList(),
+  /** The session's sub-agents, oldest first: the strip under the timeline. */
+  val agents: List<ChatAgent> = emptyList(),
 )
