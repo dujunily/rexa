@@ -23,7 +23,7 @@ export const typed = (text: string, t: number, start: number, cps = 16): string 
 export const Backdrop: React.FC<{readonly children: React.ReactNode}> = ({children}) => (
 	<AbsoluteFill
 		style={{
-			background: 'radial-gradient(110% 130% at 78% 30%, #0f2141 0%, #070a12 48%, #040405 100%)',
+			background: 'radial-gradient(110% 130% at 78% 30%, #0d2a1b 0%, #070d09 48%, #040405 100%)',
 			fontFamily: UI,
 			color: C.ink,
 		}}
@@ -42,7 +42,7 @@ export const Caption: React.FC<{readonly title: string; readonly body: string; r
 	return (
 		<div style={{position: 'absolute', left: 150, top: 0, bottom: 0, width: 820, display: 'flex', flexDirection: 'column', justifyContent: 'center'}}>
 			{kicker ? (
-				<div style={{...rise(0.05), fontSize: 26, fontWeight: 500, letterSpacing: 3, textTransform: 'uppercase', color: '#7fa7ff', marginBottom: 22}}>
+				<div style={{...rise(0.05), fontSize: 26, fontWeight: 500, letterSpacing: 3, textTransform: 'uppercase', color: '#7ee2a0', marginBottom: 22}}>
 					{kicker}
 				</div>
 			) : null}

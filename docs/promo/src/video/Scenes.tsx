@@ -3,6 +3,7 @@ import {AbsoluteFill} from 'remotion';
 import {cargoInbox, claudeDone, claudeInbox, claudeWorking, gitLog, hosts} from '../data';
 import {AddServer} from '../screens/AddServer';
 import {Home} from '../screens/Home';
+import {PaneChat} from '../screens/PaneChat';
 import {Shade} from '../screens/Shade';
 import {Terminal} from '../screens/Terminal';
 import {C, MONO} from '../theme';
@@ -18,7 +19,7 @@ const Wordmark: React.FC<{readonly size: number; readonly letters?: number; read
 					width: size * 0.36,
 					height: size * 0.8,
 					marginLeft: size * 0.07,
-					background: C.accent,
+					background: C.ok,
 					opacity: !blink || t % 1.1 < 0.62 ? 1 : 0,
 				}}
 			/>
@@ -36,7 +37,7 @@ export const Intro: React.FC = () => {
 				<div style={{fontSize: 52, fontWeight: 500, marginTop: 56, opacity: iv(t, [0.9, 1.4], [0, 1]), translate: `0px ${iv(t, [0.9, 1.5], [24, 0])}px`}}>
 					Your Rex terminals, on Android.
 				</div>
-				<div style={{fontFamily: MONO, fontSize: 28, color: '#7fa7ff', marginTop: 26, opacity: iv(t, [1.4, 1.9], [0, 1])}}>
+				<div style={{fontFamily: MONO, fontSize: 28, color: '#7ee2a0', marginTop: 26, opacity: iv(t, [1.4, 1.9], [0, 1])}}>
 					sessions · agents · alerts
 				</div>
 			</AbsoluteFill>
@@ -90,6 +91,20 @@ export const Finish: React.FC = () => {
 	);
 };
 
+export const Chat: React.FC = () => {
+	const t = useSeconds();
+	const preview = typed('设置页和许可证页都量过了：胶囊后面的背景就是页面本身，四个页面一致。', t, 2.3, 9);
+	return (
+		<Backdrop>
+			<Caption kicker="Conversations" title={"Read it as a chat,\nnot a terminal."} body="A Claude Code pane as a timeline: tool calls fold to a line, questions turn into cards, and the sub-agents wait in a strip." />
+			<Stage zoom={iv(t, [0.2, 1.0], [1, 1.12])}>
+				<PaneChat reveal={t - 0.4} preview={preview} question={iv(t, [1.2, 1.8], [0, 1])} strip={iv(t, [1.7, 2.3], [0, 1])} />
+				<Tap x={338} y={876} at={2.4} />
+			</Stage>
+		</Backdrop>
+	);
+};
+
 export const Term: React.FC = () => {
 	const t = useSeconds();
 	const done = t > 3.0;
@@ -108,10 +123,10 @@ export const Term: React.FC = () => {
 };
 
 const CRATES = [
-	['rexc-proto', 'Rex protocol and snapshots'],
-	['rexc-client', 'tokio + rustls, MagicDNS fallback'],
-	['rexc-term', 'libghostty-vt terminal emulation'],
-	['rexc-core', 'engine: reconnects, ownership, alerts'],
+	['rexa-proto', 'Rex protocol and snapshots'],
+	['rexa-client', 'tokio + rustls, MagicDNS fallback'],
+	['rexa-term', 'libghostty-vt terminal emulation'],
+	['rexa-core', 'engine: reconnects, ownership, alerts'],
 ] as const;
 
 const Box: React.FC<{readonly at: number; readonly style: React.CSSProperties; readonly children: React.ReactNode}> = ({at, style, children}) => {
@@ -121,8 +136,8 @@ const Box: React.FC<{readonly at: number; readonly style: React.CSSProperties; r
 			style={{
 				position: 'absolute',
 				borderRadius: 18,
-				border: '1.5px solid #2a3a5c',
-				background: 'rgba(14,26,50,0.72)',
+				border: '1.5px solid #223229',
+				background: 'rgba(12,26,18,0.72)',
 				opacity: iv(t, [at, at + 0.4], [0, 1]),
 				translate: `0px ${iv(t, [at, at + 0.6], [22, 0])}px`,
 				...style,
@@ -161,18 +176,18 @@ export const Core: React.FC = () => {
 	return (
 		<Backdrop>
 			<div style={{position: 'absolute', left: 150, top: 96, opacity: iv(t, [0.1, 0.6], [0, 1]), translate: `0px ${iv(t, [0.1, 0.8], [24, 0])}px`}}>
-				<div style={{fontSize: 26, fontWeight: 500, letterSpacing: 3, textTransform: 'uppercase', color: '#7fa7ff'}}>Under the hood</div>
+				<div style={{fontSize: 26, fontWeight: 500, letterSpacing: 3, textTransform: 'uppercase', color: '#7ee2a0'}}>Under the hood</div>
 				<div style={{fontSize: 84, fontWeight: 700, letterSpacing: -1.5, marginTop: 14}}>Rust does the work. Compose draws it.</div>
 			</div>
 			{CRATES.map(([name, what], i) => (
 				<Box key={name} at={0.5 + i * 0.18} style={{left: 150, top: 360 + i * 140, width: 640, height: 112, padding: '0 30px', display: 'flex', flexDirection: 'column', justifyContent: 'center'}}>
-					<div style={{fontFamily: MONO, fontSize: 34, fontWeight: 700, color: '#d6e2ff'}}>{name}</div>
+					<div style={{fontFamily: MONO, fontSize: 34, fontWeight: 700, color: '#e8f6ec'}}>{name}</div>
 					<div style={{fontSize: 25, color: C.muted, marginTop: 6}}>{what}</div>
 				</Box>
 			))}
 			<Arrow at={1.5} x={810} y={636} w={150} />
 			<Box at={1.8} style={{left: 980, top: 556, width: 260, height: 166, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center'}}>
-				<div style={{fontFamily: MONO, fontSize: 38, fontWeight: 700, color: '#d6e2ff'}}>UniFFI</div>
+				<div style={{fontFamily: MONO, fontSize: 38, fontWeight: 700, color: '#e8f6ec'}}>UniFFI</div>
 				<div style={{fontSize: 24, color: C.muted, marginTop: 8}}>Kotlin bindings</div>
 			</Box>
 			<Arrow at={2.2} x={1260} y={636} w={150} />
@@ -224,13 +239,13 @@ export const Pair: React.FC = () => {
 	return (
 		<Backdrop>
 			<div style={{position: 'absolute', left: 150, top: 0, bottom: 0, width: 860, display: 'flex', flexDirection: 'column', justifyContent: 'center'}}>
-				<div style={{fontSize: 26, fontWeight: 500, letterSpacing: 3, textTransform: 'uppercase', color: '#7fa7ff', opacity: iv(t, [0.05, 0.5], [0, 1])}}>Setup</div>
+				<div style={{fontSize: 26, fontWeight: 500, letterSpacing: 3, textTransform: 'uppercase', color: '#7ee2a0', opacity: iv(t, [0.05, 0.5], [0, 1])}}>Setup</div>
 				<div style={{fontSize: 92, fontWeight: 700, lineHeight: 1.04, letterSpacing: -1.5, marginTop: 22, opacity: iv(t, [0.15, 0.6], [0, 1])}}>Add a server<br />with one scan.</div>
 				<div style={{display: 'flex', alignItems: 'center', gap: 34, marginTop: 44, opacity: iv(t, [0.6, 1.1], [0, 1]), translate: `0px ${iv(t, [0.6, 1.3], [24, 0])}px`}}>
 					<Qr size={170} />
-					<div style={{fontFamily: MONO, fontSize: 27, lineHeight: 1.6, background: '#0b0f18', border: '1.5px solid #222c40', borderRadius: 16, padding: '22px 28px'}}>
-						<span style={{color: '#7a8399'}}>$ </span>
-						<span style={{color: '#d6e2ff'}}>rexc qr</span>
+					<div style={{fontFamily: MONO, fontSize: 27, lineHeight: 1.6, background: '#0b120d', border: '1.5px solid #223229', borderRadius: 16, padding: '22px 28px'}}>
+						<span style={{color: '#7e9384'}}>$ </span>
+						<span style={{color: '#e8f6ec'}}>rexc qr</span>
 						<br />
 						<span style={{color: C.ok}}>  my-mac.tail1234.ts.net</span>
 						<br />
@@ -252,9 +267,9 @@ export const End: React.FC = () => {
 		<Backdrop>
 			<AbsoluteFill style={{alignItems: 'center', justifyContent: 'center'}}>
 				<div style={{scale: String(iv(t, [0, 0.8], [0.92, 1])), opacity: iv(t, [0, 0.5], [0, 1])}}>
-					<Wordmark size={180} />
+					<Wordmark size={180} blink={false} />
 				</div>
-				<div style={{fontFamily: MONO, fontSize: 44, color: '#d6e2ff', marginTop: 56, opacity: iv(t, [0.5, 1.0], [0, 1])}}>github.com/dujunily/rexa</div>
+				<div style={{fontFamily: MONO, fontSize: 44, color: '#e8f6ec', marginTop: 56, opacity: iv(t, [0.5, 1.0], [0, 1])}}>github.com/dujunily/rexa</div>
 				<div style={{fontSize: 30, color: C.muted, marginTop: 22, opacity: iv(t, [0.8, 1.3], [0, 1])}}>Rust core · UniFFI · Jetpack Compose</div>
 			</AbsoluteFill>
 		</Backdrop>

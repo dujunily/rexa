@@ -139,7 +139,7 @@ export const AppBar: React.FC = () => {
 	return (
 		<div style={{height: 64, display: 'flex', alignItems: 'center', padding: '0 4px 0 16px'}}>
 			<div style={{fontSize: 28, fontWeight: 700, color: C.ink, letterSpacing: -0.2}}>rexa</div>
-			<div style={{width: 11, height: 24, background: C.accent, marginLeft: 2, opacity: t % 1.1 < 0.6 ? 1 : 0}} />
+			<div style={{width: 11, height: 24, background: C.ok, marginLeft: 2, opacity: t % 1.1 < 0.6 ? 1 : 0}} />
 			<div style={{flex: 1}} />
 			<div style={{width: 48, display: 'flex', justifyContent: 'center'}}>
 				<Settings color={C.muted} />
@@ -151,6 +151,29 @@ export const AppBar: React.FC = () => {
 	);
 };
 
+/** Sessions | Agents: the two lists Home shows, one switch between them. */
+export const ViewSwitch: React.FC<{readonly active?: 'Sessions' | 'Agents'}> = ({active = 'Sessions'}) => (
+	<div style={{height: 52, display: 'flex', alignItems: 'center', padding: '0 16px'}}>
+		<div style={{display: 'flex', padding: 2, borderRadius: 12, background: C.key}}>
+			{(['Sessions', 'Agents'] as const).map((label) => (
+				<div
+					key={label}
+					style={{
+						padding: '4px 12px',
+						borderRadius: 10,
+						background: label === active ? C.surface : 'transparent',
+						color: label === active ? C.ink : C.muted,
+						fontSize: 13,
+						fontWeight: label === active ? 600 : 500,
+					}}
+				>
+					{label}
+				</div>
+			))}
+		</div>
+	</div>
+);
+
 /** The home list: what needs you first, then every server with its sessions. */
 export const Home: React.FC<HomeProps> = ({inbox, hosts, reveal = 99, scroll = 0, typing = false}) => {
 	const shown = inbox.filter((i) => (i.exit ?? 0) < 1);
@@ -160,6 +183,9 @@ export const Home: React.FC<HomeProps> = ({inbox, hosts, reveal = 99, scroll = 0
 			<div style={{position: 'absolute', left: 0, right: 0, top: 50 - scroll, fontFamily: UI}}>
 				<div style={rise(reveal, index++)}>
 					<AppBar />
+				</div>
+				<div style={rise(reveal, index++)}>
+					<ViewSwitch active="Sessions" />
 				</div>
 				{shown.length ? (
 					<>

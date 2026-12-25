@@ -1,4 +1,5 @@
 import {loadFont as loadRoboto} from '@remotion/google-fonts/Roboto';
+import {loadFont as loadNotoSC} from '@remotion/google-fonts/NotoSansSC';
 import {loadFont} from '@remotion/fonts';
 import {staticFile} from 'remotion';
 
@@ -48,6 +49,10 @@ export const C = {
 } as const;
 
 export const {fontFamily: UI} = loadRoboto('normal', {weights: ['400', '500', '700'], subsets: ['latin']});
+/** The app's Chinese text (session names, replies) needs a face with the glyphs; Roboto has none. */
+export const {fontFamily: ZH} = loadNotoSC('normal', {weights: ['400', '500', '700'], subsets: ['latin', 'chinese-simplified']});
+/** Latin from Roboto, everything else from Noto Sans SC. */
+export const UI_ALL = `${UI}, ${ZH}`;
 export const MONO = 'JetBrains Mono';
 
 loadFont({family: MONO, url: staticFile('fonts/JetBrainsMono-Regular.ttf'), weight: '400'});

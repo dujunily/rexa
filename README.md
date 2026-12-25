@@ -9,9 +9,9 @@ An Android client for the [Rex](https://rex.app) terminal multiplexer: your desk
 rexa is [DuJun](https://github.com/dujunily)'s own distribution of [rexc](https://github.com/Nam0101/rexc), built to be installed and used day to day: its own application id, its own icon, and the features below on top of upstream.
 
 <p align="center">
-  <a href="docs/media/rexc-intro.mp4"><img src="docs/media/rexc-intro.gif" alt="A 36-second tour of rexa: the inbox, answering an agent from a notification, the terminal, and adding a server by QR" width="100%"></a>
+  <a href="docs/media/rexa-intro.mp4"><img src="docs/media/rexa-intro.gif" alt="A 39-second tour of rexa: the inbox, answering an agent from a notification, a pane's conversation as a timeline, the terminal, and adding a server by QR" width="100%"></a>
   <br>
-  <sub>A 36-second tour of rexa. Click it for the full-quality MP4.</sub>
+  <sub>A 39-second tour of rexa. Click it for the full-quality MP4.</sub>
 </p>
 
 ## What it does
@@ -37,10 +37,10 @@ rexa is [DuJun](https://github.com/dujunily)'s own distribution of [rexc](https:
 
 ## Screenshots
 
-| Home | Terminal | Alert | Add server |
-|:-:|:-:|:-:|:-:|
-| <img src="docs/media/home.png" width="200" alt="Home: the Needs you inbox above each server's sessions"> | <img src="docs/media/terminal.png" width="200" alt="Terminal: Claude Code asking to edit Dock.kt, with the key dock"> | <img src="docs/media/alert.png" width="200" alt="Notification: replying to Claude from the shade"> | <img src="docs/media/add-server.png" width="200" alt="Add server sheet with the QR scan button"> |
-| Agents that need you, then every session | The desktop pane, with a dock for keys phones lack | Answer from the notification shade | Type an address or scan the desktop's code |
+| Home | Conversation | Terminal | Alert | Add server |
+|:-:|:-:|:-:|:-:|:-:|
+| <img src="docs/media/home.png" width="160" alt="Home: the Needs you inbox above each server's sessions"> | <img src="docs/media/chat.png" width="160" alt="A pane's conversation: tool calls folded to one line, a question as a card, the sub-agent strip above the composer"> | <img src="docs/media/terminal.png" width="160" alt="Terminal: Claude Code asking to edit Dock.kt, with the key dock"> | <img src="docs/media/alert.png" width="160" alt="Notification: replying to Claude from the shade"> | <img src="docs/media/add-server.png" width="160" alt="Add server sheet with the QR scan button"> |
+| What needs you, then every session | The pane as a chat, questions as cards | The desktop pane, with a dock for keys phones lack | Answer from the notification shade | Type an address or scan the desktop's code |
 
 ## Following herdr-chat
 
@@ -119,7 +119,7 @@ Verify with `tailscale debug peer-relay-servers` on a client and `tailscale debu
 
 ## Screenshots and video
 
-The images and the intro video are drawn, not captured. [`docs/promo`](docs/promo) recreates the app's screens in React from the Compose theme's colors and spacing, and [Remotion](https://www.remotion.dev) renders them. See its README to change a screen and render again.
+The images and the intro video are drawn, not captured: no device screenshots. [`docs/promo`](docs/promo) recreates the app's screens in React from the Compose theme's colors and spacing, and [Remotion](https://www.remotion.dev) renders them; the film carries its own music. See its README to change a screen and render again.
 
 ## License
 
