@@ -77,14 +77,15 @@ const Chip: React.FC<{readonly on: boolean; readonly left: number; readonly labe
 );
 
 const DOCK = [
-	{label: 'esc', w: 51},
-	{label: 'tab', w: 51},
-	{label: 'ctrl', w: 60},
-	{label: 'alt', w: 51},
-	{label: '⇧', w: 44},
-	{label: 'arrows', w: 44},
-	{label: '-', w: 44},
-	{label: '/', w: 44},
+	{label: 'esc', w: 48},
+	{label: 'tab', w: 48},
+	{label: 'ctrl', w: 55},
+	{label: 'alt', w: 46},
+	{label: '⇧', w: 42},
+	{label: 'arrows', w: 42},
+	{label: '-', w: 40},
+	{label: '|', w: 36},
+	{label: '/', w: 36},
 ];
 
 const Dock: React.FC<{readonly pressed?: string}> = ({pressed}) => {
@@ -140,11 +141,17 @@ export const Terminal: React.FC<TerminalProps> = ({lines, box, tab = 'claude', c
 			<div style={{width: 48, display: 'flex', justifyContent: 'center'}}>
 				<ArrowBack color={C.ink} />
 			</div>
-			<div style={{width: 7, height: 7, borderRadius: 4, background: C.ok, marginLeft: 0}} />
-			<div style={{marginLeft: 9, fontSize: 17, fontWeight: 700, color: C.ink}}>rexa</div>
-			<div style={{marginLeft: 9, fontSize: 15, color: C.muted}}>studio</div>
+			<div style={{width: 7, height: 7, borderRadius: 4, background: C.ok}} />
+			<div style={{marginLeft: 8, fontSize: 15, fontWeight: 600, color: C.ink}}>rexa</div>
+			<div style={{marginLeft: 8, fontSize: 12, color: C.muted}}>studio</div>
 			<div style={{flex: 1}} />
-			<div style={{width: 48, textAlign: 'center', fontSize: 22, color: C.ink, fontWeight: 700}}>⌘</div>
+			{/* A Claude pane can be read as its conversation: the way back to the timeline. */}
+			<div style={{width: 48, display: 'flex', justifyContent: 'center'}}>
+				<svg width={21} height={21} viewBox="0 0 24 24" fill="none" stroke={C.ink} strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round">
+					<path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.3 9 9 0 0 1-3.8-.8L3 21l1.7-4.6A8.2 8.2 0 0 1 3.9 11.5 8.4 8.4 0 0 1 12.4 3 8.4 8.4 0 0 1 21 11.5z" />
+				</svg>
+			</div>
+			<div style={{width: 48, textAlign: 'center', fontSize: 18, color: C.ink, fontWeight: 600}}>⌘</div>
 			<div style={{width: 48, display: 'flex', justifyContent: 'center'}}>
 				<MoreVert color={C.ink} />
 			</div>
